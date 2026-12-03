@@ -1,0 +1,91 @@
+# RIPP web backend
+
+This Maven service receives rip metadata from one configured RIPP tracker. It creates and uses its own SQLite catalogue.
+
+## Local setup
+
+Use JDK 24 or newer and Maven. Run these commands from the workspace root in PowerShell. The credential values are local placeholders.
+
+```powershell
+$env:RIPP_WEB_TRACKER_ID = 'local-tracker'
+$env:RIPP_WEB_TRACKER_BASE_URL = 'http://localhost:7070'
+$env:RIPP_WEB_TRACKER_REGISTRATION_TOKEN = 'replace-with-a-random-registration-token'
+$env:RIPP_WEB_TRACKER_SIGNING_KEY = 'replace-with-a-different-random-signing-key'
+$env:RIPP_WEB_FRONTEND_DIR = (Resolve-Path './ripp-web-frontend/public').Path
+
+mvn -f ripp-web-backend/pom.xml package
+java -jar ripp-web-backend/target/ripp-web-backend-1.0-SNAPSHOT.jar
+```
+
+Open `http://localhost:7080/` for the frontend scaffold or request `GET /health` to check that the service is responding. Keep the generated `target/dependency/` directory alongside the JAR if you move the build.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `RIPP_WEB_PORT` | Listening port, 1–65535 | `7080` |
+| `RIPP_WEB_DB_PATH` | SQLite file, relative to the startup directory or absolute | `data/ripp-web.db` |
+| `RIPP_WEB_FRONTEND_DIR` | Frontend public directory containing `index.html` | Optional |
+| `RIPP_WEB_TRACKER_ID` | Trusted tracker identity, 1–64 ASCII letters, digits, underscores or hyphens | Required |
+| `RIPP_WEB_TRACKER_BASE_URL` | Trusted tracker HTTP(S) base URL, without credentials, query or fragment | Required |
+| `RIPP_WEB_TRACKER_REGISTRATION_TOKEN` | Bearer token with at least 32 ASCII characters from `A–Z a–z 0–9 . _ ~ -` | Required |
+| `RIPP_WEB_TRACKER_SIGNING_KEY` | HMAC key with at least 32 UTF-8 bytes, distinct from the registration token | Required |
+
+Use independent, randomly generated credentials and HTTPS when traffic leaves the local machine.
+
+## Tracker contract
+
+### Register the tracker
+
+Send a bodyless `POST /api/tracker/register` with these headers.
+
+| Header | Value |
+| --- | --- |
+| `X-Ripp-Tracker-Id` | Configured tracker identity, case-sensitive |
+| `Authorization` | `Bearer <registration-token>` |
+
+The service records the base URL from its own configuration. Each authorized registration returns `204 No Content`. Repeating registration refreshes the configured URL and preserves stored rips and suspension state. A missing or incorrect identity or token returns `401`.
+
+### Deliver rip metadata
+
+Send `POST /api/tracker/events` with the exact UTF-8 JSON bytes used to compute the signature. Maximum body size is 16 MiB.
+
+| Header | Value |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `X-Ripp-Tracker-Id` | Configured tracker identity, case-sensitive |
+| `X-Ripp-Timestamp` | Unix time in whole seconds, decimal without a sign or leading zeros, within 300 seconds of catalogue time |
+| `X-Ripp-Signature` | `sha256=` followed by the lowercase hexadecimal HMAC-SHA256 digest |
+
+Compute the HMAC using the UTF-8 bytes of the configured signing key. The signed bytes are the UTF-8 timestamp, one LF byte (`0x0a`), the UTF-8 tracker ID, one LF byte, and the raw request body. Any trailing newline in the body is part of the signature input. On retry, generate a current timestamp and sign the request again.
+
+Example event for a one-byte file containing the letter `a`.
+
+```json
+{
+  "type": "rip.registered",
+  "ripId": "d1fa93c2-1e3e-4a1e-bccd-181e27438bca",
+  "fileName": "example.txt",
+  "fileSize": 1,
+  "chunkSize": 524288,
+  "chunkCount": 1,
+  "chunkHashes": ["ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs="]
+}
+```
+
+- Send one JSON object with unique field names. The only supported event type is `rip.registered`. Additional fields are ignored.
+- Use an 8-4-4-4-12 UUID for `ripId` and a nonblank Unicode file name of at most 255 UTF-16 code units. The catalogue preserves the supplied name.
+- Use JSON integers. `fileSize` is a nonnegative signed 64-bit byte count, `chunkSize` is a positive signed 32-bit byte count, and `chunkCount` is a nonnegative signed 32-bit count equal to `ceil(fileSize / chunkSize)`.
+- Supply one padded standard Base64 SHA-256 digest per chunk in file order. Empty files use `0` chunks and `[]` for their hashes.
+- A rip is keyed by its tracker ID and UUID. The first accepted metadata for a rip is retained. Repeating the same metadata succeeds even if the JSON formatting or field order differs.
+
+| Response | Meaning and retry behavior |
+| --- | --- |
+| `201` | Rip stored. Delivery is complete. |
+| `200` | Identical rip already stored. Delivery is complete. |
+| `400` or `415` | Invalid JSON, metadata or media type. Correct the request before resending. |
+| `401` | Invalid tracker ID, signature or timestamp. Check configuration, signing and clock skew. |
+| `409` | Register and retry for JSON code `tracker_not_registered`. For `rip_metadata_conflict`, investigate the conflicting rip ID before resending. |
+| `413` | Event exceeds the request limit. |
+| `429` | Tracker is suspended. Wait the number of seconds in `Retry-After`, then sign a fresh request. |
+| `5xx`, timeout or connection failure | Retry with backoff. The prior delivery may have committed. |
+
+Five consecutive authenticated invalid events from a registered tracker trigger a five-minute suspension. Invalid JSON, metadata, media types and conflicting rip IDs count toward the limit. An accepted event, including a duplicate, clears the count. Authentication failures and oversized requests do not count. The fifth invalid event and subsequent authenticated events during suspension return `429`. The suspension survives service restarts and expires automatically.
