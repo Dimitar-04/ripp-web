@@ -38,6 +38,11 @@ final class CatalogueStore {
                     )
                     """);
             statement.execute("""
+                    CREATE TABLE IF NOT EXISTS pending_trackers (
+                        tracker_id TEXT PRIMARY KEY NOT NULL
+                    )
+                    """);
+            statement.execute("""
                     CREATE TABLE IF NOT EXISTS catalogue_rips (
                         tracker_id    TEXT NOT NULL REFERENCES trackers(tracker_id),
                         rip_id        TEXT NOT NULL,
@@ -52,15 +57,35 @@ final class CatalogueStore {
         }
     }
 
+    void recordUnconfiguredTracker(String trackerId) throws SQLException {
+        String sql = """
+                INSERT INTO pending_trackers (tracker_id)
+                SELECT ? WHERE NOT EXISTS (SELECT 1 FROM trackers WHERE tracker_id = ?)
+                ON CONFLICT (tracker_id) DO NOTHING
+                """;
+        try (var connection = open(); var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, trackerId);
+            statement.setString(2, trackerId);
+            statement.executeUpdate();
+        }
+    }
+
     void register(String trackerId, URI baseUrl) throws SQLException {
         String sql = """
                 INSERT INTO trackers (tracker_id, base_url) VALUES (?, ?)
                 ON CONFLICT (tracker_id) DO UPDATE SET base_url = excluded.base_url
                 """;
-        try (var connection = open(); var statement = connection.prepareStatement(sql)) {
-            statement.setString(1, trackerId);
-            statement.setString(2, baseUrl.toASCIIString());
-            statement.executeUpdate();
+        try (var connection = open()) {
+            connection.setAutoCommit(false);
+            try (var statement = connection.prepareStatement(sql);
+                 var clearPending = connection.prepareStatement("DELETE FROM pending_trackers WHERE tracker_id = ?")) {
+                statement.setString(1, trackerId);
+                statement.setString(2, baseUrl.toASCIIString());
+                statement.executeUpdate();
+                clearPending.setString(1, trackerId);
+                clearPending.executeUpdate();
+                connection.commit();
+            }
         }
     }
 

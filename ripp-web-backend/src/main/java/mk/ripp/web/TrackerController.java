@@ -32,23 +32,26 @@ final class TrackerController {
     }
 
     void register(Context ctx) throws SQLException {
-        String expected = "Bearer " + settings.registrationToken();
-        String authorization = ctx.header("Authorization");
-        if (!trustedTracker(ctx) || authorization == null || !MessageDigest.isEqual(
-                expected.getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {
-            ctx.header("WWW-Authenticate", "Bearer");
-            error(ctx, 401, "Tracker registration credentials are invalid");
+        String id = ctx.header(ID_HEADER);
+        if (!Settings.validTrackerId(id)) {
+            error(ctx, 400, "X-Ripp-Tracker-Id must contain 1 to 64 letters, digits, underscores or hyphens");
             return;
         }
 
-        store.register(settings.trackerId(), settings.trackerBaseUrl());
+        Settings.Tracker tracker = settings.trackers().get(id);
+        if (tracker == null) {
+            store.recordUnconfiguredTracker(id);
+        } else {
+            store.register(tracker.id(), tracker.baseUrl());
+        }
         ctx.status(204);
     }
 
     void event(Context ctx) throws IOException, SQLException, GeneralSecurityException {
+        Settings.Tracker tracker = configuredTracker(ctx);
         String timestamp = ctx.header(TIMESTAMP_HEADER);
         String signature = ctx.header(SIGNATURE_HEADER);
-        if (!trustedTracker(ctx) || timestamp == null || !timestamp.matches("[1-9][0-9]{0,11}")
+        if (tracker == null || timestamp == null || !timestamp.matches("[1-9][0-9]{0,11}")
                 || signature == null || !signature.matches("sha256=[0-9a-f]{64}")) {
             rejectSignature(ctx);
             return;
@@ -66,7 +69,7 @@ final class TrackerController {
 
         long now = clock.instant().getEpochSecond();
         if (Math.abs(now - Long.parseLong(timestamp)) > TIMESTAMP_TOLERANCE_SECONDS
-                || !validSignature(timestamp, signature, body)) {
+                || !validSignature(tracker, timestamp, signature, body)) {
             rejectSignature(ctx);
             return;
         }
@@ -86,7 +89,7 @@ final class TrackerController {
             }
         }
 
-        var result = store.submit(settings.trackerId(), event, clock.instant().getEpochSecond());
+        var result = store.submit(tracker.id(), event, clock.instant().getEpochSecond());
         switch (result.status()) {
             case CREATED -> ctx.status(201).json(Map.of("status", "created"));
             case DUPLICATE -> ctx.status(200).json(Map.of("status", "duplicate"));
@@ -102,14 +105,16 @@ final class TrackerController {
         }
     }
 
-    private boolean trustedTracker(Context ctx) {
-        return settings.trackerId().equals(ctx.header(ID_HEADER));
+    private Settings.Tracker configuredTracker(Context ctx) {
+        String id = ctx.header(ID_HEADER);
+        return id == null ? null : settings.trackers().get(id);
     }
 
-    private boolean validSignature(String timestamp, String signature, byte[] body) throws GeneralSecurityException {
+    private static boolean validSignature(Settings.Tracker tracker, String timestamp, String signature, byte[] body)
+            throws GeneralSecurityException {
         Mac mac = Mac.getInstance(SIGNATURE_ALGORITHM);
-        mac.init(new SecretKeySpec(settings.signingKey().getBytes(StandardCharsets.UTF_8), SIGNATURE_ALGORITHM));
-        String prefix = timestamp + "\n" + settings.trackerId() + "\n";
+        mac.init(new SecretKeySpec(tracker.signingKey().getBytes(StandardCharsets.UTF_8), SIGNATURE_ALGORITHM));
+        String prefix = timestamp + "\n" + tracker.id() + "\n";
         mac.update(prefix.getBytes(StandardCharsets.UTF_8));
         byte[] received = HexFormat.of().parseHex(signature.substring("sha256=".length()));
         return MessageDigest.isEqual(mac.doFinal(body), received);

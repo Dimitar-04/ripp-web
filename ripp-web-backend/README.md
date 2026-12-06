@@ -1,6 +1,6 @@
 # RIPP web backend
 
-This Maven service receives rip metadata from one configured RIPP tracker. It creates and uses its own SQLite catalogue.
+This Maven service accepts tracker registrations and receives signed rip metadata from trackers with configured signing keys. It creates and uses its own SQLite catalogue.
 
 ## Local setup
 
@@ -9,8 +9,7 @@ Use JDK 24 or newer and Maven. Run these commands from the workspace root in Pow
 ```powershell
 $env:RIPP_WEB_TRACKER_ID = 'local-tracker'
 $env:RIPP_WEB_TRACKER_BASE_URL = 'http://localhost:7070'
-$env:RIPP_WEB_TRACKER_REGISTRATION_TOKEN = 'replace-with-a-random-registration-token'
-$env:RIPP_WEB_TRACKER_SIGNING_KEY = 'replace-with-a-different-random-signing-key'
+$env:RIPP_WEB_TRACKER_SIGNING_KEY = 'replace-with-a-random-webhook-signing-key'
 $env:RIPP_WEB_FRONTEND_DIR = (Resolve-Path './ripp-web-frontend/public').Path
 
 mvn -f ripp-web-backend/pom.xml package
@@ -24,25 +23,41 @@ Open `http://localhost:7080/` for the frontend scaffold or request `GET /health`
 | `RIPP_WEB_PORT` | Listening port, 1–65535 | `7080` |
 | `RIPP_WEB_DB_PATH` | SQLite file, relative to the startup directory or absolute | `data/ripp-web.db` |
 | `RIPP_WEB_FRONTEND_DIR` | Frontend public directory containing `index.html` | Optional |
-| `RIPP_WEB_TRACKER_ID` | Trusted tracker identity, 1–64 ASCII letters, digits, underscores or hyphens | Required |
-| `RIPP_WEB_TRACKER_BASE_URL` | Trusted tracker HTTP(S) base URL, without credentials, query or fragment | Required |
-| `RIPP_WEB_TRACKER_REGISTRATION_TOKEN` | Bearer token with at least 32 ASCII characters from `A–Z a–z 0–9 . _ ~ -` | Required |
-| `RIPP_WEB_TRACKER_SIGNING_KEY` | HMAC key with at least 32 UTF-8 bytes, distinct from the registration token | Required |
+| `RIPP_WEB_TRACKERS_FILE` | JSON file containing trusted trackers, URLs and signing keys | Optional, in place of the three single-tracker variables |
+| `RIPP_WEB_TRACKER_ID` | Trusted tracker identity, 1–64 ASCII letters, digits, underscores or hyphens | Required in single-tracker mode |
+| `RIPP_WEB_TRACKER_BASE_URL` | Trusted tracker HTTP(S) base URL, without credentials, query or fragment | Required in single-tracker mode |
+| `RIPP_WEB_TRACKER_SIGNING_KEY` | HMAC key with at least 32 UTF-8 bytes | Required in single-tracker mode |
 
-Use independent, randomly generated credentials and HTTPS when traffic leaves the local machine.
+The backend can start without any configured trackers and accept registrations. Use independently generated signing keys and HTTPS when traffic leaves the local machine.
+
+### Configure multiple trackers
+
+Set `RIPP_WEB_TRACKERS_FILE` to the path of a JSON file and unset the three single-tracker variables above. Each entry uses the same validation rules as the single-tracker variables. For local testing, you can put the file in the backend's Git-ignored `data/` directory. The signing keys below are placeholders.
+
+```json
+[
+  {
+    "id": "tracker-a",
+    "baseUrl": "http://localhost:7070",
+    "signingKey": "replace-with-tracker-a-webhook-signing-key"
+  },
+  {
+    "id": "tracker-b",
+    "baseUrl": "http://localhost:7071",
+    "signingKey": "replace-with-tracker-b-webhook-signing-key"
+  }
+]
+```
+
+The catalogue operator configures a tracker ID, base URL and signing key when granting webhook access and shares that key with the tracker operator over a secure channel. Tracker IDs and signing keys must be unique. The backend reads the file at startup. After adding a tracker or changing its base URL, restart the catalogue and have that tracker register again to save the configured URL.
 
 ## Tracker contract
 
 ### Register the tracker
 
-Send a bodyless `POST /api/tracker/register` with these headers.
+Send a bodyless `POST /api/tracker/register` with a case-sensitive `X-Ripp-Tracker-Id` header. Registration requires only the tracker ID. A valid ID returns `204 No Content`, and a missing or malformed ID returns `400`.
 
-| Header | Value |
-| --- | --- |
-| `X-Ripp-Tracker-Id` | Configured tracker identity, case-sensitive |
-| `Authorization` | `Bearer <registration-token>` |
-
-The service records the base URL from its own configuration. Each authorized registration returns `204 No Content`. Repeating registration refreshes the configured URL and preserves stored rips and suspension state. A missing or incorrect identity or token returns `401`.
+A configured tracker gets its configured base URL saved. Registration records an unconfigured tracker ID as pending. Webhook access requires a configured signing key and registration after that configuration is loaded. Repeating registration preserves stored rips and suspension state.
 
 ### Deliver rip metadata
 
@@ -55,7 +70,7 @@ Send `POST /api/tracker/events` with the exact UTF-8 JSON bytes used to compute 
 | `X-Ripp-Timestamp` | Unix time in whole seconds, decimal without a sign or leading zeros, within 300 seconds of catalogue time |
 | `X-Ripp-Signature` | `sha256=` followed by the lowercase hexadecimal HMAC-SHA256 digest |
 
-Compute the HMAC using the UTF-8 bytes of the configured signing key. The signed bytes are the UTF-8 timestamp, one LF byte (`0x0a`), the UTF-8 tracker ID, one LF byte, and the raw request body. Any trailing newline in the body is part of the signature input. On retry, generate a current timestamp and sign the request again.
+Compute the HMAC using the UTF-8 bytes of the signing key for the tracker identified by `X-Ripp-Tracker-Id`. The signed bytes are the UTF-8 timestamp, one LF byte (`0x0a`), the UTF-8 tracker ID, one LF byte, and the raw request body. Any trailing newline in the body is part of the signature input. On retry, generate a current timestamp and sign the request again.
 
 Example event for a one-byte file containing the letter `a`.
 
