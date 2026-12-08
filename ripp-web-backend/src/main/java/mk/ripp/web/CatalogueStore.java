@@ -5,8 +5,11 @@ import org.sqlite.SQLiteConfig;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -58,19 +61,66 @@ final class CatalogueStore {
                         chunk_size    INTEGER NOT NULL,
                         chunk_count   INTEGER NOT NULL,
                         chunk_hashes  BLOB NOT NULL,
+                        fingerprint   BLOB,
                         PRIMARY KEY (tracker_id, rip_id)
                     )
                     """);
         }
+        prepareFingerprints();
     }
 
-    List<Rip> list(String query) throws SQLException {
-        String sql = """
-                SELECT tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count
+    private void prepareFingerprints() throws SQLException {
+        try (var connection = open(); var statement = connection.createStatement()) {
+            Function.create(connection, "rip_fingerprint", new Function() {
+                @Override
+                protected void xFunc() throws SQLException {
+                    result(fingerprint(value_long(0), value_int(1), value_blob(2)));
+                }
+            }, 3, Function.FLAG_DETERMINISTIC);
+            connection.setAutoCommit(false);
+            try {
+                boolean hasFingerprint = false;
+                try (var columns = statement.executeQuery("PRAGMA table_info(catalogue_rips)")) {
+                    while (columns.next()) {
+                        if ("fingerprint".equals(columns.getString("name"))) {
+                            hasFingerprint = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasFingerprint) {
+                    statement.execute("ALTER TABLE catalogue_rips ADD COLUMN fingerprint BLOB");
+                }
+                statement.executeUpdate("""
+                        UPDATE catalogue_rips
+                        SET fingerprint = rip_fingerprint(file_size, chunk_size, chunk_hashes)
+                        WHERE fingerprint IS NULL
+                        """);
+                statement.execute("CREATE INDEX IF NOT EXISTS catalogue_rips_fingerprint ON catalogue_rips(fingerprint)");
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    List<Rip> list(String query, boolean grouped) throws SQLException {
+        String matching = """
+                SELECT tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count, fingerprint, rowid AS published
                 FROM catalogue_rips
                 WHERE ? = '' OR rip_id = ? OR instr(unicode_lower(file_name), ?) > 0
-                ORDER BY rowid DESC
                 """;
+        String sql = grouped ? """
+                WITH matching AS (%s)
+                SELECT * FROM matching
+                WHERE published IN (SELECT MAX(published) FROM matching GROUP BY fingerprint)
+                ORDER BY published DESC
+                """.formatted(matching) : matching + "ORDER BY published DESC";
         String normalized = query.toLowerCase(Locale.ROOT);
         try (var connection = open()) {
             // SQLite's built-in lower() only covers ASCII.
@@ -122,6 +172,24 @@ final class CatalogueStore {
             statement.setString(2, ripId.toString());
             try (var rows = statement.executeQuery()) {
                 return rows.next() ? Optional.of(URI.create(rows.getString(1))) : Optional.empty();
+            }
+        }
+    }
+
+    List<RipSource> groupMembers(RipKey key) throws SQLException {
+        String sql = """
+                SELECT tracker_id, rip_id, file_name FROM catalogue_rips
+                WHERE fingerprint = (SELECT fingerprint FROM catalogue_rips WHERE tracker_id = ? AND rip_id = ?)
+                """;
+        try (var connection = open(); var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, key.trackerId());
+            statement.setString(2, key.ripId().toString());
+            try (var rows = statement.executeQuery()) {
+                List<RipSource> members = new ArrayList<>();
+                while (rows.next()) {
+                    members.add(new RipSource(rows.getString(1), UUID.fromString(rows.getString(2)), rows.getString(3)));
+                }
+                return members;
             }
         }
     }
@@ -231,8 +299,9 @@ final class CatalogueStore {
 
     private static Status saveRip(Connection connection, String trackerId, RipEvent event) throws SQLException {
         String insert = """
-                INSERT INTO catalogue_rips (tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count, chunk_hashes)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO catalogue_rips
+                    (tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count, chunk_hashes, fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (tracker_id, rip_id) DO NOTHING
                 """;
         try (var statement = connection.prepareStatement(insert)) {
@@ -243,11 +312,22 @@ final class CatalogueStore {
             statement.setInt(5, event.chunkSize());
             statement.setInt(6, event.chunkCount());
             statement.setBytes(7, event.chunkHashes());
+            statement.setBytes(8, fingerprint(event.fileSize(), event.chunkSize(), event.chunkHashes()));
             if (statement.executeUpdate() == 1) {
                 return Status.CREATED;
             }
         }
         return sameMetadata(connection, trackerId, event) ? Status.DUPLICATE : Status.CONFLICT;
+    }
+
+    private static byte[] fingerprint(long size, int chunkSize, byte[] hashes) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(ByteBuffer.allocate(Long.BYTES + Integer.BYTES).putLong(size).putInt(chunkSize).array());
+            return digest.digest(hashes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
     }
 
     private static boolean sameMetadata(Connection connection, String trackerId, RipEvent event) throws SQLException {
@@ -278,6 +358,12 @@ final class CatalogueStore {
     record Submission(Status status, long retryAfter) {}
 
     record Rip(String trackerId, UUID ripId, String fileName, long fileSize, int chunkSize, int chunkCount) {}
+    record RipKey(String trackerId, UUID ripId) {}
+    record RipSource(String trackerId, UUID ripId, String fileName) {
+        RipKey key() {
+            return new RipKey(trackerId, ripId);
+        }
+    }
 
     private record TrackerState(int invalidCount, long suspendedUntil) {}
 }

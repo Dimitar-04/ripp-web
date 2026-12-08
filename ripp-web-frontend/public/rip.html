@@ -20,8 +20,16 @@
                 <div><dt>Tracker</dt><dd id="tracker-id"></dd></div>
             </dl>
             <section aria-labelledby="download">
-                <h2 id="download">Download with the Java client</h2>
-                <p>In the Java client connected to the tracker listed above, choose <strong>Download</strong> and paste this rip ID.</p>
+                <h2 id="download">Download with RIPP</h2>
+                <a id="open-in-ripp" class="primary-action" hidden>Open in RIPP</a>
+                <div id="handoff-help" hidden>
+                    <p>Install the RIPP client to register the <code>ripp:</code> handler, then select <strong>Open in RIPP</strong> again.</p>
+                    <p id="windows-setup" hidden>
+                        <a id="windows-package">Download RIPP for Windows x64</a>.
+                        Extract the ZIP and follow <strong>Windows-Setup.txt</strong>.
+                    </p>
+                </div>
+                <p>For the command-line client, connect to the tracker listed above, choose <strong>Download</strong>, and paste this rip ID.</p>
                 <label for="rip-id">Rip ID</label>
                 <div class="action-row">
                     <input id="rip-id" readonly spellcheck="false">
@@ -35,7 +43,6 @@
                     <button id="refresh" class="secondary" type="button">Refresh</button>
                 </div>
                 <p id="availability-status" class="status" role="status"></p>
-                <ul id="seeder-ids" class="seeder-list" aria-label="Seeder IDs"></ul>
                 <p id="checked" class="status" hidden>Checked <time id="checked-at"></time></p>
             </section>
         </div>

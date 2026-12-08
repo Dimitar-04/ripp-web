@@ -23,6 +23,7 @@ Open `http://localhost:7080/` to browse the catalogue or request `GET /health` t
 | `RIPP_WEB_PORT` | Listening port, 1–65535 | `7080` |
 | `RIPP_WEB_DB_PATH` | SQLite file, relative to the startup directory or absolute | `data/ripp-web.db` |
 | `RIPP_WEB_FRONTEND_DIR` | Frontend public directory containing `index.html` | Optional |
+| `RIPP_WEB_WINDOWS_PACKAGE` | Path to the built Windows x64 client ZIP | Optional |
 | `RIPP_WEB_TRACKERS_FILE` | JSON file containing trusted trackers, URLs and signing keys | Optional, in place of the three single-tracker variables |
 | `RIPP_WEB_TRACKER_ID` | Trusted tracker identity, 1–64 ASCII letters, digits, underscores or hyphens | Required in single-tracker mode |
 | `RIPP_WEB_TRACKER_BASE_URL` | Trusted tracker HTTP(S) base URL, without credentials, query or fragment | Required in single-tracker mode |
@@ -56,12 +57,18 @@ The catalogue operator configures a tracker ID, base URL and signing key when gr
 | Method and path | Response |
 | --- | --- |
 | `GET /api/catalogue/rips?q=...` | Saved rips, newest registration first. Omit `q` to list all. Search matches a case-insensitive part of the file name or a complete UUID. |
+| `GET /api/catalogue/rips?grouped=true&q=...` | One result per file fingerprint, using the newest registration that matches the search. |
 | `GET /api/catalogue/rips/{trackerId}/{ripId}` | Saved metadata for one tracker and rip. A rip UUID can appear under more than one tracker. |
 | `GET /api/catalogue/rips/{trackerId}/{ripId}/availability` | Live availability from the announcing tracker, with a three-second timeout. |
+| `GET /api/catalogue/rips/{trackerId}/{ripId}/group-availability` | Live seeder count across configured trackers for the matching file, plus the selected download source. |
 
-List and detail responses include `trackerId`, `ripId`, `fileName`, `fileSize`, `chunkSize`, and `chunkCount`. They read only local SQLite data. Details and availability return `404` for a valid pair that is absent from the catalogue and `400` for an invalid ID.
+List and detail responses include `trackerId`, `ripId`, `fileName`, `fileSize`, `chunkSize`, and `chunkCount`. The detail response also includes `trackerBaseUrl` from the current tracker configuration. It is null for a tracker with saved rips whose configuration has been removed. Configure the URL so it is reachable from the peer's PC for both HTTP and WebSocket connections. Details and availability return `404` for a valid pair that is absent from the catalogue and `400` for an invalid ID.
+
+If `RIPP_WEB_WINDOWS_PACKAGE` points to the ZIP from the client build, details also expose `windowsPackageUrl`, and `GET /downloads/RIPP-Windows-x64.zip` serves it as an attachment. The frontend links to that download beside **Open in RIPP**.
 
 Availability responses include `status`, `seederCount`, `seederIds`, and an ISO-8601 UTC `checkedAt` timestamp. A successful tracker lookup returns `status: "known"`. An empty result has a count of zero and an empty array. A failed lookup returns HTTP `200` with `status: "unknown"` and null count and IDs. Every check contacts the stored tracker URL again and leaves the database untouched.
+
+The catalogue groups identical file sizes, chunk sizes, and ordered SHA-256 chunk hashes. Filenames and rip IDs remain searchable, and existing databases are backfilled at startup. Group availability counts each `(trackerId, seederId)` once across the matching registrations. It returns `known` when every source check succeeds, `partial` when some succeed, and `unknown` with a null count when none succeed. The `download` field identifies the preferred live pair, or a randomly selected live pair when the preferred one is unavailable. If no source has known live seeders, it falls back to a configured pair when available.
 
 ## Tracker contract
 

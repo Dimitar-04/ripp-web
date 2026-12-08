@@ -47,6 +47,17 @@ input, button {
 input { flex: 1 1 17rem; min-width: 0; background: var(--panel); color: var(--text); }
 button { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; cursor: pointer; }
 button.secondary { background: var(--panel); color: var(--accent); }
+.primary-action {
+    display: inline-block;
+    margin-top: 0.75rem;
+    border-radius: 0.35rem;
+    padding: 0.55rem 0.85rem;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 600;
+    text-decoration: none;
+}
+.primary-action[hidden] { display: none; }
 button:disabled { opacity: 0.68; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
@@ -54,8 +65,7 @@ button:disabled { opacity: 0.68; cursor: wait; }
 .status { color: var(--muted); }
 .status:empty { margin: 0; }
 
-.rip-list, .seeder-list { list-style: none; padding: 0; margin: 0; }
-.rip-list { display: grid; gap: 0.5rem; }
+.rip-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
 .rip-list a {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(5rem, 24%) auto;
@@ -83,8 +93,7 @@ dt { color: var(--muted); font-size: 0.9rem; }
 dd { margin: 0.15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
 section { border-top: 1px solid var(--border); margin-top: 1.75rem; padding-top: 1.25rem; }
 .section-heading { justify-content: space-between; }
-#rip-id, .seeder-list { font-family: ui-monospace, monospace; font-size: 0.9rem; overflow-wrap: anywhere; }
-.seeder-list li { margin-bottom: 0.25rem; }
+#rip-id { font-family: ui-monospace, monospace; font-size: 0.9rem; overflow-wrap: anywhere; }
 
 @media (max-width: 36rem) {
     .rip-list a { grid-template-columns: minmax(0, 1fr) auto; }

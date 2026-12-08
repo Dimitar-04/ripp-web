@@ -22,6 +22,7 @@ record Settings(
         int port,
         Path databasePath,
         Path frontendPath,
+        Path windowsPackage,
         Map<String, Tracker> trackers
 ) {
     private static final List<String> SINGLE_TRACKER_VARIABLES = List.of(
@@ -46,7 +47,7 @@ record Settings(
             }
             trackers = loadTrackers(Path.of(trackersFile));
         }
-        return new Settings(port, database, frontend, trackers);
+        return new Settings(port, database, frontend, windowsPackage(env.get("RIPP_WEB_WINDOWS_PACKAGE")), trackers);
     }
 
     private static Map<String, Tracker> loadTrackers(Path file) {
@@ -132,6 +133,17 @@ record Settings(
             throw new IllegalArgumentException("RIPP_WEB_FRONTEND_DIR must point to the frontend public directory");
         }
         return frontend;
+    }
+
+    private static Path windowsPackage(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        Path file = Path.of(value).toAbsolutePath();
+        if (!Files.isRegularFile(file) || !Files.isReadable(file)) {
+            throw new IllegalArgumentException("RIPP_WEB_WINDOWS_PACKAGE must point to the readable RIPP Windows ZIP");
+        }
+        return file;
     }
 
     record Tracker(String id, URI baseUrl, String signingKey) {}
