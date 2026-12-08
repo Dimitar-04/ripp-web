@@ -1,10 +1,10 @@
 # RIPP web backend
 
-This Maven service accepts tracker registrations and receives signed rip metadata from trackers with configured signing keys. It creates and uses its own SQLite catalogue.
+This Maven service accepts tracker registrations and signed rip metadata, serves the SQLite-backed catalogue, and checks live seeder availability on demand.
 
 ## Local setup
 
-Use JDK 24 or newer and Maven. Run these commands from the workspace root in PowerShell. The credential values are local placeholders.
+Use JDK 24 or newer and Maven. Run these commands from the `ripp-web` repository root in PowerShell. The credential values are local placeholders.
 
 ```powershell
 $env:RIPP_WEB_TRACKER_ID = 'local-tracker'
@@ -16,7 +16,7 @@ mvn -f ripp-web-backend/pom.xml package
 java -jar ripp-web-backend/target/ripp-web-backend-1.0-SNAPSHOT.jar
 ```
 
-Open `http://localhost:7080/` for the frontend scaffold or request `GET /health` to check that the service is responding. Keep the generated `target/dependency/` directory alongside the JAR if you move the build.
+Open `http://localhost:7080/` to browse the catalogue or request `GET /health` to check that the service is responding. Keep the generated `target/dependency/` directory alongside the JAR if you move the build.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -50,6 +50,18 @@ Set `RIPP_WEB_TRACKERS_FILE` to the path of a JSON file and unset the three sing
 ```
 
 The catalogue operator configures a tracker ID, base URL and signing key when granting webhook access and shares that key with the tracker operator over a secure channel. Tracker IDs and signing keys must be unique. The backend reads the file at startup. After adding a tracker or changing its base URL, restart the catalogue and have that tracker register again to save the configured URL.
+
+## Catalogue API
+
+| Method and path | Response |
+| --- | --- |
+| `GET /api/catalogue/rips?q=...` | Saved rips, newest registration first. Omit `q` to list all. Search matches a case-insensitive part of the file name or a complete UUID. |
+| `GET /api/catalogue/rips/{trackerId}/{ripId}` | Saved metadata for one tracker and rip. A rip UUID can appear under more than one tracker. |
+| `GET /api/catalogue/rips/{trackerId}/{ripId}/availability` | Live availability from the announcing tracker, with a three-second timeout. |
+
+List and detail responses include `trackerId`, `ripId`, `fileName`, `fileSize`, `chunkSize`, and `chunkCount`. They read only local SQLite data. Details and availability return `404` for a valid pair that is absent from the catalogue and `400` for an invalid ID.
+
+Availability responses include `status`, `seederCount`, `seederIds`, and an ISO-8601 UTC `checkedAt` timestamp. A successful tracker lookup returns `status: "known"`. An empty result has a count of zero and an empty array. A failed lookup returns HTTP `200` with `status: "unknown"` and null count and IDs. Every check contacts the stored tracker URL again and leaves the database untouched.
 
 ## Tracker contract
 

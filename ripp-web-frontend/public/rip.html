@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Rip details · RIPP Catalogue</title>
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="catalogue.js"></script>
+</head>
+<body>
+    <main id="rip-details">
+        <nav aria-label="Catalogue"><a id="back" href="./">Back to catalogue</a></nav>
+        <h1 id="file-name">Rip details</h1>
+        <p id="detail-status" class="status" role="status">Loading file details…</p>
+        <div id="rip-content" hidden>
+            <dl class="metadata">
+                <div><dt>File size</dt><dd id="file-size"></dd></div>
+                <div><dt>Chunk size</dt><dd id="chunk-size"></dd></div>
+                <div><dt>Chunks</dt><dd id="chunk-count"></dd></div>
+                <div><dt>Tracker</dt><dd id="tracker-id"></dd></div>
+            </dl>
+            <section aria-labelledby="download">
+                <h2 id="download">Download with the Java client</h2>
+                <p>In the Java client connected to the tracker listed above, choose <strong>Download</strong> and paste this rip ID.</p>
+                <label for="rip-id">Rip ID</label>
+                <div class="action-row">
+                    <input id="rip-id" readonly spellcheck="false">
+                    <button id="copy" type="button">Copy rip ID</button>
+                </div>
+                <p id="copy-status" class="status" role="status"></p>
+            </section>
+            <section aria-labelledby="availability">
+                <div class="section-heading">
+                    <h2 id="availability">Seeder availability</h2>
+                    <button id="refresh" class="secondary" type="button">Refresh</button>
+                </div>
+                <p id="availability-status" class="status" role="status"></p>
+                <ul id="seeder-ids" class="seeder-list" aria-label="Seeder IDs"></ul>
+                <p id="checked" class="status" hidden>Checked <time id="checked-at"></time></p>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

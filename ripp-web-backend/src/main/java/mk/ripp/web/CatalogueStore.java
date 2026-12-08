@@ -1,5 +1,6 @@
 package mk.ripp.web;
 
+import org.sqlite.Function;
 import org.sqlite.SQLiteConfig;
 
 import java.io.IOException;
@@ -8,9 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.UUID;
 
 final class CatalogueStore {
     private static final int INVALID_LIMIT = 5;
@@ -55,6 +62,74 @@ final class CatalogueStore {
                     )
                     """);
         }
+    }
+
+    List<Rip> list(String query) throws SQLException {
+        String sql = """
+                SELECT tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count
+                FROM catalogue_rips
+                WHERE ? = '' OR rip_id = ? OR instr(unicode_lower(file_name), ?) > 0
+                ORDER BY rowid DESC
+                """;
+        String normalized = query.toLowerCase(Locale.ROOT);
+        try (var connection = open()) {
+            // SQLite's built-in lower() only covers ASCII.
+            Function.create(connection, "unicode_lower", new Function() {
+                @Override
+                protected void xFunc() throws SQLException {
+                    result(value_text(0).toLowerCase(Locale.ROOT));
+                }
+            }, 1, Function.FLAG_DETERMINISTIC);
+            try (var statement = connection.prepareStatement(sql)) {
+                statement.setString(1, normalized);
+                statement.setString(2, normalized);
+                statement.setString(3, normalized);
+                try (var rows = statement.executeQuery()) {
+                    List<Rip> rips = new ArrayList<>();
+                    while (rows.next()) {
+                        rips.add(readRip(rows));
+                    }
+                    return rips;
+                }
+            }
+        }
+    }
+
+    Optional<Rip> details(String trackerId, UUID ripId) throws SQLException {
+        String sql = """
+                SELECT tracker_id, rip_id, file_name, file_size, chunk_size, chunk_count
+                FROM catalogue_rips
+                WHERE tracker_id = ? AND rip_id = ?
+                """;
+        try (var connection = open(); var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, trackerId);
+            statement.setString(2, ripId.toString());
+            try (var rows = statement.executeQuery()) {
+                return rows.next() ? Optional.of(readRip(rows)) : Optional.empty();
+            }
+        }
+    }
+
+    Optional<URI> trackerUrl(String trackerId, UUID ripId) throws SQLException {
+        String sql = """
+                SELECT trackers.base_url
+                FROM catalogue_rips
+                JOIN trackers USING (tracker_id)
+                WHERE catalogue_rips.tracker_id = ? AND rip_id = ?
+                """;
+        try (var connection = open(); var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, trackerId);
+            statement.setString(2, ripId.toString());
+            try (var rows = statement.executeQuery()) {
+                return rows.next() ? Optional.of(URI.create(rows.getString(1))) : Optional.empty();
+            }
+        }
+    }
+
+    private static Rip readRip(ResultSet rows) throws SQLException {
+        return new Rip(rows.getString("tracker_id"), UUID.fromString(rows.getString("rip_id")),
+                rows.getString("file_name"), rows.getLong("file_size"), rows.getInt("chunk_size"),
+                rows.getInt("chunk_count"));
     }
 
     void recordUnconfiguredTracker(String trackerId) throws SQLException {
@@ -201,6 +276,8 @@ final class CatalogueStore {
     enum Status { CREATED, DUPLICATE, INVALID, CONFLICT, UNREGISTERED, SUSPENDED }
 
     record Submission(Status status, long retryAfter) {}
+
+    record Rip(String trackerId, UUID ripId, String fileName, long fileSize, int chunkSize, int chunkCount) {}
 
     private record TrackerState(int invalidCount, long suspendedUntil) {}
 }
