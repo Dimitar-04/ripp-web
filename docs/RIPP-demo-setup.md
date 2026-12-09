@@ -4,7 +4,7 @@ Start with the updated `ripp-server`, `ripp-client`, and `ripp-web` checkouts si
 
 ## 1. Configure and build
 
-Save this as `ripp-demo.env` in the `ripp` folder. Both signing-key settings use the same value for this local test.
+Save this as `ripp-demo.env` in the `ripp` folder. The catalogue, tracker, and client pick it up automatically from the working directory or application directory and their parents. Settings in the file take precedence over matching environment variables. Relative paths in the file are resolved from the file's directory. Both signing-key settings use the same value for this local test.
 
 ~~~dotenv
 RIPP_WEB_BIND_HOST=127.0.0.1
@@ -21,6 +21,7 @@ RIPP_CATALOGUE_URL=http://127.0.0.1:7080/
 RIPP_CATALOGUE_TRACKER_ID=local-demo
 RIPP_CATALOGUE_SIGNING_KEY=local-demo-signing-key-for-testing-only
 RIPP_TRACKER_BASE_URL=http://127.0.0.1:7070/
+RIPP_CLIENT_SEED_DIR=local-test/seeder/Downloads
 ~~~
 
 Build once:
@@ -34,16 +35,7 @@ mvn -f .\ripp-client\pom.xml package
 
 ## 2. Start the catalogue, tracker, and seeder
 
-Open three PowerShell windows in the `ripp` folder. Load the env file in each one:
-
-~~~powershell
-Get-Content .\ripp-demo.env | Where-Object { $_ -match '^[A-Z_][A-Z0-9_]*=' } | ForEach-Object {
-    $name, $value = $_ -split '=', 2
-    Set-Item -Path "Env:$name" -Value $value
-}
-~~~
-
-Run one block per window, in this order. Leave all three running.
+Open three PowerShell windows in the `ripp` folder. Run one block per window, in this order. Leave all three running.
 
 **Catalogue**
 
@@ -62,11 +54,12 @@ java --enable-native-access=ALL-UNNAMED -cp 'ripp-server\target\classes;ripp-ser
 ~~~powershell
 New-Item -ItemType Directory -Force .\local-test\seeder\Downloads | Out-Null
 Set-Content .\local-test\seeder\Downloads\demo.txt 'RIPP local transfer test'
-$seederHome = (Resolve-Path .\local-test\seeder).Path
-java --enable-native-access=ALL-UNNAMED "-Duser.home=$seederHome" -cp 'ripp-client\target\ripp-client-1.0-SNAPSHOT.jar;ripp-client\target\dependency\*' mk.ripp.Main seed
+java --enable-native-access=ALL-UNNAMED -cp 'ripp-client\target\ripp-client-1.0-SNAPSHOT.jar;ripp-client\target\dependency\*' mk.ripp.Main seed
 ~~~
 
 Enter the number beside `demo.txt`. You can also put a PDF in the seeder’s `Downloads` folder and select it instead.
+
+In IntelliJ, use an **Application** configuration for each module. Run `mk.ripp.web.Main` for the catalogue and `mk.ripp.Main` for the tracker and client, with each configuration using its own module's classpath. Add `--enable-native-access=ALL-UNNAMED` under **VM options** and set the client's **Program arguments** to `seed`. Put the test file in the folder named by `RIPP_CLIENT_SEED_DIR`.
 
 ## 3. Run the downloader
 

@@ -2,6 +2,7 @@ package mk.ripp.web;
 
 import io.javalin.Javalin;
 import io.javalin.http.staticfiles.Location;
+import mk.ripp.config.DemoEnvironment;
 
 import java.nio.file.Files;
 import java.time.Clock;
@@ -11,7 +12,8 @@ public final class Main {
     private static final String WINDOWS_DOWNLOAD = "/downloads/RIPP-Windows-x64.zip";
 
     public static void main(String[] args) throws Exception {
-        var env = System.getenv();
+        var env = DemoEnvironment.load("RIPP_WEB_DB_PATH", "RIPP_WEB_FRONTEND_DIR",
+                "RIPP_WEB_WINDOWS_PACKAGE", "RIPP_WEB_TRACKERS_FILE");
         Settings settings = Settings.fromEnvironment(env);
         String bindHost = env.get("RIPP_WEB_BIND_HOST");
         CatalogueStore store = new CatalogueStore(settings.databasePath());
