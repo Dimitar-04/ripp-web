@@ -1,6 +1,6 @@
 # RIPP Study Guide From Publishing to Downloading
 
-RIPP is a file sharing system with direct transfers between peers. The tracker stores rip metadata, tracks advertised availability, and forwards connection setup messages. The web catalogue indexes published rips for browsing. The clients read, verify, and write the actual file bytes.
+RIPP is a file sharing system with direct transfers between peers. The tracker stores rip metadata, tracks advertised availability, and forwards connection setup messages. The web catalogue searches registered trackers when someone submits a query. The clients read, verify, and write the actual file bytes.
 
 Throughout this guide, **Alice already has the file and seeds it; Bob wants to download it**. They run the same client application but choose different actions. Follow sections 1 through 12 for the complete execution flow. Use sections 13 through 15 when you need a quick reminder about observers, futures, or a particular source file.
 
@@ -43,9 +43,9 @@ Knowing Alice's seeder ID does not give Bob a direct network connection to Alice
 
 Publishing starts with the original file on Alice's disk. `FileSplitter` reads it in chunks of **512 KiB**, calculates a SHA256 hash for each chunk, and builds metadata containing the file name, file size, chunk size, and ordered chunk hashes. Splitting here means reading logical ranges of the original file; it does not produce a directory of separate chunk files.
 
-`RipCreator.create(file)` sends this metadata to `POST /rips/create`. The tracker compares file size, chunk size, and the ordered chunk hashes. `RipStore.publish()` checks for a match and inserts a row for new content in one SQLite write. It returns the existing ID and filename with HTTP `200` if it finds a match, or a new ID with HTTP `201` if it inserts a row. If older duplicates exist, it reuses the earliest matching row and keeps all existing IDs usable.
+`RipCreator.create(file)` sends the metadata to `POST /rips/create`. `RipStore.publish()` inserts a new row with a fresh UUID on every successful publication. The tracker returns HTTP `201` with the new rip metadata. Even identical files published on the same tracker receive independent IDs and seeder counts.
 
-Alice saves the returned ID alongside her original local file path and metadata with `SeedingRipStore.save(...)`. Reseeding the same ID updates that local record. Two seeders on the same tracker can publish the same file, get the same ID, and save different local paths. The tracker receives the filename and file metadata. The full path stays in the seeder's local database.
+Alice saves the returned ID alongside her original local file path and metadata with `SeedingRipStore.save(...)`. Reseeding the same ID updates that local record. To join an existing rip, a peer announces that ID after downloading it. Publishing the file again creates a separate listing. The tracker receives the filename and file metadata. The full path stays in the seeder's local database.
 
 If the program says:
 
@@ -104,7 +104,8 @@ Announce does not upload the file or establish a peer connection. It changes dis
 | --- | --- | --- |
 | Tracker SQLite database | Rip ID, file name, size, chunk size, ordered hashes | Persistent tracker records for published rips |
 | Tracker in memory | Connected sockets and expiring peer to rip registrations | Route signaling and list currently advertised seeders |
-| Web catalogue SQLite database | Tracker ID, rip ID, published metadata, content fingerprint | Browse matching file entries as a group and choose a tracker/rip pair |
+| Web catalogue SQLite database | Tracker ID, address and enabled flag | Remember registrations across restarts |
+| Web catalogue memory | Last verified refresh and retry time | Skip unavailable trackers |
 | Client seeding database | Rip ID, local file path, metadata | Find the local source file for an incoming chunk request |
 | Client downloading database | Rip ID, working file path (`file_path`), metadata including `chunk_hashes`, completion bitmap (`completed`) | Find the partial data, verify chunks, and resume unfinished downloads |
 | Client filesystem | Original source file or partially written destination file | Store the actual file bytes |
@@ -204,7 +205,9 @@ The cleanup callback and the caller resuming are both consequences of completion
 
 **Code to follow:** [DownloadSession](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/DownloadSession.java), [Downloader](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/Downloader.java), especially `download`, `transfer`, `fresh`, and `pull`.
 
-Bob downloads from one specific tracker and rip ID. In the menu, the tracker address comes from the CLI configuration. In the catalogue flow, the website groups entries with matching file sizes, chunk sizes, and ordered hashes. It counts each tracker connection once per group and selects a live tracker/rip pair when one is available. Bob's desktop client uses that pair to look up the tracker address in the catalogue, then fetches the full metadata and expected hashes from the tracker itself. The website's group count may cover several rip IDs. The download session discovers seeders for the exact pair it received.
+Bob chooses one result identified by tracker ID and rip ID. The catalogue sends one query per available tracker in parallel. Each tracker returns its best 25 matching summaries with current seeder counts. The web service orders the combined rows by seeder count and shows up to 25. Identical names remain separate. The selected tracker supplies the full metadata and hashes directly to Bob.
+
+A tracker registers on startup and repeats the same request every 60 seconds. The web server verifies a short-lived value at the advertised endpoint. After 180 seconds without a refresh, the tracker drops out of searches until it registers again. A failed lookup also causes a 30-second cooldown. After a web restart, existing IDs return to search on the next refresh. These timers are independent of the one-hour peer announcement lifetime.
 
 ### What runs before the shared transfer loop
 
@@ -797,7 +800,7 @@ For the internal data channel opening exchange, see [Data Channel Establishment 
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /rips/create` | Validate metadata and return the existing rip ID with `200` or the newly assigned ID with `201` |
+| `POST /rips/create` | Validate metadata and return a new rip ID with `201` |
 | `GET /rips` | Return recent rip summaries |
 | `GET /rips/{id}` | Return the full metadata for a rip |
 | `GET /rips/{id}/seeders` | Return currently registered seeder IDs for a known rip |
@@ -816,7 +819,7 @@ The source links open the corresponding files on GitHub. Method names are useful
 | Follow this question | Read these classes and methods |
 | --- | --- |
 | Which branch does Alice or Bob run | Client `Main`, seed and download paths |
-| How does a file get a new or existing rip ID | `RipCreator.create`, `FileSplitter`, `TrackerClient.create`, `RipStore.publish` |
+| How does a file get a new rip ID | `RipCreator.create`, `FileSplitter`, `TrackerClient.create`, `RipStore.publish` |
 | Where does Bob open signaling and look up seeders | `DownloadSession.connect`, `Downloader.transfer`, `TrackerClient.seeders` |
 | What does the tracker retain | Server `RipController`, `RipStore`, `SeedStore` |
 | Where do signaling messages go | Client and server `TrackerSocket` |
@@ -876,6 +879,6 @@ Use these pairs to recover the distinctions that are easiest to mix up.
 
 10. What does the desktop flow start after saving the file so Bob can serve the same rip?
 
-11. Why do Alice and Carol receive the same rip ID when they publish matching metadata to the same tracker?
+11. How does Carol join Alice’s rip instead of publishing an independent copy?
 
 The central flow to reconstruct is: **publish metadata → prepare handlers → announce → discover → exchange descriptions → establish the data channel → request and assemble chunks → verify and write → persist progress → finish**.

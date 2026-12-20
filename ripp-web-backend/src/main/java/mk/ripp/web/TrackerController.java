@@ -1,131 +1,67 @@
 package mk.ripp.web;
 
 import io.javalin.http.Context;
-
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
+import mk.ripp.net.PublicDns;
+import java.net.URI;
 import java.sql.SQLException;
-import java.time.Clock;
-import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 final class TrackerController {
-    private static final String ID_HEADER = "X-Ripp-Tracker-Id";
-    private static final String TIMESTAMP_HEADER = "X-Ripp-Timestamp";
-    private static final String SIGNATURE_HEADER = "X-Ripp-Signature";
-    private static final String SIGNATURE_ALGORITHM = "HmacSHA256";
-    private static final int MAX_EVENT_BYTES = 16 * 1024 * 1024;
-    private static final int TIMESTAMP_TOLERANCE_SECONDS = 300;
+    private final TrackerRegistry registry;
+    private final TrackerLookup lookup;
+    private final String demoHost;
+    private final Semaphore callbacks = new Semaphore(8);
+    private final Map<String, Integer> attempts = new HashMap<>();
+    private long minute;
 
-    private final Settings settings;
-    private final CatalogueStore store;
-    private final Clock clock;
-
-    TrackerController(Settings settings, CatalogueStore store, Clock clock) {
-        this.settings = settings;
-        this.store = store;
-        this.clock = clock;
+    TrackerController(TrackerRegistry registry, TrackerLookup lookup, String demoHost) {
+        this.registry = registry;
+        this.lookup = lookup;
+        this.demoHost = demoHost;
     }
+
+    private synchronized boolean allowed(String ip) {
+        long now = System.currentTimeMillis() / 60000;
+        if (now != minute) {
+            attempts.clear();
+            minute = now;
+        }
+        return attempts.size() < 10000 && attempts.merge(ip, 1, Integer::sum) <= 60;
+    }
+
+    public record Registration(String baseUrl, String proof) {}
 
     void register(Context ctx) throws SQLException {
-        String id = ctx.header(ID_HEADER);
-        if (!Settings.validTrackerId(id)) {
-            error(ctx, 400, "X-Ripp-Tracker-Id must contain 1 to 64 letters, digits, underscores or hyphens");
+        if (!allowed(ctx.ip()) || !callbacks.tryAcquire()) {
+            ctx.status(429);
             return;
         }
-
-        Settings.Tracker tracker = settings.trackers().get(id);
-        if (tracker == null) {
-            store.recordUnconfiguredTracker(id);
-        } else {
-            store.register(tracker.id(), tracker.baseUrl());
-        }
-        ctx.status(204);
-    }
-
-    void event(Context ctx) throws IOException, SQLException, GeneralSecurityException {
-        Settings.Tracker tracker = configuredTracker(ctx);
-        String timestamp = ctx.header(TIMESTAMP_HEADER);
-        String signature = ctx.header(SIGNATURE_HEADER);
-        if (tracker == null || timestamp == null || !timestamp.matches("[1-9][0-9]{0,11}")
-                || signature == null || !signature.matches("sha256=[0-9a-f]{64}")) {
-            rejectSignature(ctx);
-            return;
-        }
-
-        if (ctx.contentLength() > MAX_EVENT_BYTES) {
-            error(ctx, 413, "Event exceeds the 16 MiB request limit");
-            return;
-        }
-        byte[] body = ctx.bodyInputStream().readNBytes(MAX_EVENT_BYTES + 1);
-        if (body.length > MAX_EVENT_BYTES) {
-            error(ctx, 413, "Event exceeds the 16 MiB request limit");
-            return;
-        }
-
-        long now = clock.instant().getEpochSecond();
-        if (Math.abs(now - Long.parseLong(timestamp)) > TIMESTAMP_TOLERANCE_SECONDS
-                || !validSignature(tracker, timestamp, signature, body)) {
-            rejectSignature(ctx);
-            return;
-        }
-
-        RipEvent event = null;
-        int invalidStatus = 400;
-        String invalidMessage = "";
-        String contentType = ctx.contentType();
-        if (contentType == null || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].strip())) {
-            invalidStatus = 415;
-            invalidMessage = "Content-Type must be application/json";
-        } else {
-            try {
-                event = RipEvent.parse(body);
-            } catch (IllegalArgumentException e) {
-                invalidMessage = e.getMessage();
+        try {
+            if (ctx.contentLength() < 1 || ctx.contentLength() > 2048) {
+                ctx.status(413);
+                return;
             }
-        }
-
-        var result = store.submit(tracker.id(), event, clock.instant().getEpochSecond());
-        switch (result.status()) {
-            case CREATED -> ctx.status(201).json(Map.of("status", "created"));
-            case DUPLICATE -> ctx.status(200).json(Map.of("status", "duplicate"));
-            case INVALID -> error(ctx, invalidStatus, invalidMessage);
-            case CONFLICT -> ctx.status(409).json(Map.of(
-                    "code", "rip_metadata_conflict", "error", "Rip ID already exists with different metadata"));
-            case UNREGISTERED -> ctx.status(409).json(Map.of(
-                    "code", "tracker_not_registered", "error", "Tracker must register before sending events"));
-            case SUSPENDED -> {
-                ctx.header("Retry-After", Long.toString(result.retryAfter()));
-                error(ctx, 429, "Tracker event submissions are temporarily suspended");
+            var body = ctx.bodyAsClass(Registration.class);
+            if (body == null || body.baseUrl() == null || body.proof() == null
+                    || !UUID.fromString(body.proof()).toString().equals(body.proof())) {
+                ctx.status(400);
+                return;
             }
+            URI url = PublicDns.tracker(URI.create(body.baseUrl()), demoHost);
+            if (!lookup.verify(url, body.proof())) {
+                ctx.status(403);
+                return;
+            }
+            String id = registry.register(url);
+            if (id == null) ctx.status(403);
+            else ctx.json(Map.of("trackerId", id));
+        } catch (IllegalArgumentException e) {
+            ctx.status(400);
+        } finally {
+            callbacks.release();
         }
-    }
-
-    private Settings.Tracker configuredTracker(Context ctx) {
-        String id = ctx.header(ID_HEADER);
-        return id == null ? null : settings.trackers().get(id);
-    }
-
-    private static boolean validSignature(Settings.Tracker tracker, String timestamp, String signature, byte[] body)
-            throws GeneralSecurityException {
-        Mac mac = Mac.getInstance(SIGNATURE_ALGORITHM);
-        mac.init(new SecretKeySpec(tracker.signingKey().getBytes(StandardCharsets.UTF_8), SIGNATURE_ALGORITHM));
-        String prefix = timestamp + "\n" + tracker.id() + "\n";
-        mac.update(prefix.getBytes(StandardCharsets.UTF_8));
-        byte[] received = HexFormat.of().parseHex(signature.substring("sha256=".length()));
-        return MessageDigest.isEqual(mac.doFinal(body), received);
-    }
-
-    private static void rejectSignature(Context ctx) {
-        ctx.header("WWW-Authenticate", "Ripp-HMAC");
-        error(ctx, 401, "Tracker event signature or timestamp is invalid");
-    }
-
-    private static void error(Context ctx, int status, String message) {
-        ctx.status(status).json(Map.of("error", message));
     }
 }

@@ -1,83 +1,82 @@
 package mk.ripp.web;
 
-import io.javalin.http.BadRequestResponse;
-import io.javalin.http.Context;
-import io.javalin.http.NotFoundResponse;
-import mk.ripp.web.CatalogueStore.RipKey;
-
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.javalin.http.*;
 import java.net.URI;
-import java.sql.SQLException;
-import java.util.Map;
-import java.util.Objects;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 
 final class CatalogueController {
-    private final CatalogueStore store;
-    private final SeederLookup seeders;
-    private final Map<String, Settings.Tracker> trackers;
+    private final TrackerRegistry registry;
+    private final TrackerLookup lookup;
     private final String windowsPackageUrl;
 
-    CatalogueController(CatalogueStore store, SeederLookup seeders, Map<String, Settings.Tracker> trackers,
-                        String windowsPackageUrl) {
-        this.store = store;
-        this.seeders = seeders;
-        this.trackers = trackers;
+    CatalogueController(TrackerRegistry registry, TrackerLookup lookup, String windowsPackageUrl) {
+        this.registry = registry;
+        this.lookup = lookup;
         this.windowsPackageUrl = windowsPackageUrl;
     }
 
-    void list(Context ctx) throws SQLException {
-        String query = Objects.requireNonNullElse(ctx.queryParam("q"), "").strip();
-        ctx.json(store.list(query, "true".equals(ctx.queryParam("grouped"))));
-    }
+    record Listing(String trackerId, String tracker, UUID ripId, String fileName, long fileSize, int seederCount,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) String ripName) {}
+    record Results(List<Listing> items, int responding, int enabled) {}
 
-    void details(Context ctx) throws SQLException {
-        RipKey key = ripKey(ctx);
-        var rip = store.details(key.trackerId(), key.ripId())
-                .orElseThrow(() -> new NotFoundResponse("Rip not found on this tracker"));
-        var tracker = trackers.get(key.trackerId());
-        ctx.json(new RipDetails(rip.trackerId(), rip.ripId(), rip.fileName(), rip.fileSize(),
-                rip.chunkSize(), rip.chunkCount(), tracker == null ? null : tracker.baseUrl(), windowsPackageUrl));
-    }
+    record SeedTarget(String trackerId, URI trackerBaseUrl, String windowsPackageUrl) {}
 
-    private record RipDetails(String trackerId, UUID ripId, String fileName, long fileSize,
-                              int chunkSize, int chunkCount, URI trackerBaseUrl, String windowsPackageUrl) {}
-
-    void availability(Context ctx) throws SQLException, InterruptedException {
-        RipKey key = ripKey(ctx);
-        var tracker = store.trackerUrl(key.trackerId(), key.ripId())
-                .orElseThrow(() -> new NotFoundResponse("Rip not found on this tracker"));
+    void seed(Context ctx) {
         ctx.header("Cache-Control", "no-store");
-        ctx.json(seeders.check(tracker, key.ripId()));
+        var tracker = registry.all().stream().filter(TrackerRegistry.Tracker::available).findFirst();
+        ctx.json(tracker.map(t -> new SeedTarget(t.id, t.url, windowsPackageUrl))
+                .orElseGet(() -> new SeedTarget(null, null, windowsPackageUrl)));
     }
 
-    void groupAvailability(Context ctx) throws SQLException, InterruptedException {
-        RipKey key = ripKey(ctx);
-        var members = store.groupMembers(key);
-        if (members.isEmpty()) {
-            throw new NotFoundResponse("Rip not found on this tracker");
+    void list(Context ctx) throws InterruptedException {
+        String query = ctx.queryParam("q");
+        if (query == null || query.length() > 256 || !query.matches("(?s).*[\\p{L}\\p{N}\\p{M}].*")) {
+            throw new BadRequestResponse("Enter a rip name, filename or rip ID up to 256 characters");
         }
-        var sources = members.stream()
-                .filter(member -> trackers.containsKey(member.trackerId()))
-                .map(member -> new SeederLookup.Source(member, trackers.get(member.trackerId()).baseUrl()))
-                .toList();
+        var trackers = registry.all();
+        var replies = lookup.search(trackers, query.strip());
+        var items = replies.stream().flatMap(reply -> reply.items().stream().map(row ->
+                new Listing(reply.tracker().id, reply.tracker().url.getAuthority() + reply.tracker().url.getPath().replaceFirst("/$", ""), row.ripId(),
+                        row.fileName(), row.fileSize(), row.seederCount(), row.ripName())))
+                .sorted(Comparator.comparingInt(Listing::seederCount).reversed()
+                        .thenComparing(Listing::fileName).thenComparing(row -> row.ripId().toString())
+                        .thenComparing(Listing::trackerId))
+                .limit(25).toList();
         ctx.header("Cache-Control", "no-store");
-        ctx.json(seeders.checkGroup(key, sources));
+        ctx.json(new Results(items, replies.size(), trackers.size()));
     }
 
-    private static RipKey ripKey(Context ctx) {
-        String trackerId = ctx.pathParam("trackerId");
-        if (!Settings.validTrackerId(trackerId)) {
-            throw new BadRequestResponse("Invalid tracker ID");
-        }
-        String value = ctx.pathParam("ripId");
+    record Details(String trackerId, UUID ripId, String fileName, long fileSize, int chunkSize,
+                   int chunkCount, int seederCount, URI trackerBaseUrl, String windowsPackageUrl,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) String ripName) {}
+
+    void details(Context ctx) throws InterruptedException {
+        ctx.header("Cache-Control", "no-store");
+        String id = ctx.pathParam("trackerId");
+        var tracker = registry.all().stream().filter(t -> t.id.equals(id)).findFirst()
+                .orElseThrow(() -> new NotFoundResponse("Unknown tracker"));
+        UUID rip;
         try {
-            UUID id = UUID.fromString(value);
-            if (id.toString().equalsIgnoreCase(value)) {
-                return new RipKey(trackerId, id);
-            }
-        } catch (IllegalArgumentException ignored) {
-            // Report the required UUID format below.
+            rip = UUID.fromString(ctx.pathParam("ripId"));
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestResponse("Invalid rip ID");
         }
-        throw new BadRequestResponse("Rip ID must be a UUID in 8-4-4-4-12 form");
+        var replies = lookup.search(List.of(tracker), rip.toString());
+        if (replies.isEmpty()) {
+            ctx.status(503);
+            return;
+        }
+        var rows = replies.getFirst().items();
+        if (rows.isEmpty()) throw new NotFoundResponse("Rip not found");
+        var row = rows.getFirst();
+        if (rows.size() != 1 || !rip.equals(row.ripId())) {
+            ctx.status(502);
+            return;
+        }
+        ctx.json(new Details(id, rip, row.fileName(), row.fileSize(), row.chunkSize(), row.chunkCount(),
+                row.seederCount(), tracker.url, windowsPackageUrl, row.ripName()));
     }
 }

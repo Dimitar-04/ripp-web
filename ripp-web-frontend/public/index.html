@@ -9,17 +9,31 @@
 </head>
 <body>
     <main id="catalogue">
-        <h1>RIPP Catalogue</h1>
+        <header class="section-heading">
+            <h1>RIPP Catalogue</h1>
+            <a id="seed" class="primary-action" href="ripp://seed">+ Seed a rip</a>
+        </header>
+        <p id="seed-help" class="status" role="status" hidden>
+            Choose a file in RIPP, optionally name the rip, then select <strong>Start seeding</strong>.
+            If nothing opens, install or update RIPP and try again.
+            <span id="windows-setup" hidden>
+                <a id="windows-package">Download RIPP for Windows x64</a> and follow <strong>Windows-Setup.txt</strong>.
+            </span>
+        </p>
         <form method="get" role="search" class="search">
-            <label for="search">File name or rip ID</label>
+            <label for="search">Rip name, filename or rip ID</label>
             <div class="action-row">
-                <input id="search" name="q" type="search" autocomplete="off">
+                <input id="search" name="q" type="search" autocomplete="off" required maxlength="256">
                 <button type="submit">Search</button>
                 <a id="clear-search" href="./" hidden>Clear</a>
             </div>
         </form>
-        <p id="list-status" class="status" role="status">Loading files…</p>
-        <ul id="rips" class="rip-list" aria-label="Files"></ul>
+        <p id="list-status" class="status" role="status">Search by rip name or filename, or paste a rip ID.</p>
+        <table id="results" hidden>
+            <thead><tr><th>Name</th><th>Size</th><th>Tracker</th><th aria-sort="descending">Seeders ↓</th></tr></thead>
+            <tbody id="rips"></tbody>
+        </table>
+        <p id="limit" class="status" hidden>Showing up to 25 matches, ranked by tracker-reported seeders. Narrow your search for more specific results.</p>
     </main>
 </body>
 </html>

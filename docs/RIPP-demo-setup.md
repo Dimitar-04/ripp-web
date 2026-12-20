@@ -4,22 +4,19 @@ Start with the updated `ripp-server`, `ripp-client`, and `ripp-web` checkouts si
 
 ## 1. Configure and build
 
-Save this as `ripp-demo.env` in the `ripp` folder. The catalogue, tracker, and client pick it up automatically from the working directory or application directory and their parents. Settings in the file take precedence over matching environment variables. Relative paths in the file are resolved from the file's directory. Both signing-key settings use the same value for this local test.
+Save this as `ripp-demo.env` in the `ripp` folder. The catalogue, tracker, and client pick it up automatically from the working directory or application directory and their parents. Settings in the file take precedence over matching environment variables. Relative paths in the file are resolved from the file's directory. Use a fresh registry path. Leave previous catalogue databases untouched.
 
 ~~~dotenv
 RIPP_WEB_BIND_HOST=127.0.0.1
 RIPP_WEB_PORT=7080
-RIPP_WEB_DB_PATH=.demo/catalogue.db
+RIPP_WEB_DB_PATH=.demo/registry.db
 RIPP_WEB_FRONTEND_DIR=ripp-web/ripp-web-frontend/public
 RIPP_WEB_WINDOWS_PACKAGE=ripp-client/target/RIPP-Windows-x64.zip
-RIPP_WEB_TRACKER_ID=local-demo
-RIPP_WEB_TRACKER_BASE_URL=http://127.0.0.1:7070/
-RIPP_WEB_TRACKER_SIGNING_KEY=local-demo-signing-key-for-testing-only
+RIPP_WEB_DEMO_HOST=127.0.0.1
 RIPP_TRACKER_BIND_HOST=127.0.0.1
 RIPP_TRACKER_PORT=7070
 RIPP_CATALOGUE_URL=http://127.0.0.1:7080/
-RIPP_CATALOGUE_TRACKER_ID=local-demo
-RIPP_CATALOGUE_SIGNING_KEY=local-demo-signing-key-for-testing-only
+RIPP_TRACKER_PUBLIC_BASE_URL=http://127.0.0.1:7070/
 RIPP_TRACKER_BASE_URL=http://127.0.0.1:7070/
 RIPP_CLIENT_SEED_DIR=local-test/seeder/Downloads
 ~~~
@@ -57,13 +54,15 @@ Set-Content .\local-test\seeder\Downloads\demo.txt 'RIPP local transfer test'
 java --enable-native-access=ALL-UNNAMED -cp 'ripp-client\target\ripp-client-1.0-SNAPSHOT.jar;ripp-client\target\dependency\*' mk.ripp.Main seed
 ~~~
 
-Enter the number beside `demo.txt`. You can also put a PDF in the seeder’s `Downloads` folder and select it instead.
+Choose **Browse…**, select `demo.txt` or your PDF, and click **Start seeding**. Keep the window open during the download. For the numbered text prompt, use `--cli seed` instead of `seed`.
 
 In IntelliJ, use an **Application** configuration for each module. Run `mk.ripp.web.Main` for the catalogue and `mk.ripp.Main` for the tracker and client, with each configuration using its own module's classpath. Add `--enable-native-access=ALL-UNNAMED` under **VM options** and set the client's **Program arguments** to `seed`. Put the test file in the folder named by `RIPP_CLIENT_SEED_DIR`.
 
+The tracker registers on startup and every 60 seconds. After restarting the web service, allow one refresh for search to resume. A tracker silent for 180 seconds is skipped. Failed requests have a 30-second cooldown. Search shows up to 25 results.
+
 ## 3. Run the downloader
 
-1. Open the [local catalogue](http://127.0.0.1:7080/) and select `demo.txt`. Check for **1 seeder available**.
+1. Open the [local catalogue](http://127.0.0.1:7080/) and search for `demo.txt`. Select the matching row. Check for **1 seeder available**.
 2. Click **Download RIPP for Windows x64** and extract the ZIP. Open PowerShell in the extracted folder beside `Install-RIPP.ps1` and run the installer once:
 
    ~~~powershell

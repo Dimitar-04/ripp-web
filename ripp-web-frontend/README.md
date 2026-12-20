@@ -1,7 +1,9 @@
-# RIPP web frontend
+# RIPP catalogue frontend
 
-The browser project lives in `public/`. The catalogue shows one result for copies with matching file sizes, chunk sizes, and chunk hashes. Search by any published filename or rip ID. The result and detail page show the combined live seeder count, counting a seeder once even if it announced several copies on its tracker. **Refresh** checks availability again. **Copy rip ID** copies the selected source's ID for the Java client's download prompt.
+Point `RIPP_WEB_FRONTEND_DIR` at this repository's `ripp-web-frontend/public` folder. The Java backend serves the HTML, CSS and JavaScript on the API origin. No frontend build is required.
 
-**Open in RIPP** passes the selected tracker and rip IDs to the Windows client when a `ripp:` protocol handler is registered. The page keeps the setup guidance and **Copy rip ID** available after launch. Set `RIPP_WEB_WINDOWS_PACKAGE` on the backend to show the ZIP download beside **Open in RIPP**. The ZIP includes Windows setup instructions and prompts for the catalogue URL when installed.
+Search by rip name, filename or exact rip UUID. The first 25 matching listings are ranked by reported seeders. A named rip displays its title in the results and its original filename on the details page. Coverage shows how many registered trackers responded. Each row opens its own tracker and rip. Refresh the detail page for a new count. Open in RIPP hands the pair to the Windows client. Copy rip ID remains available for CLI users connected to that tracker.
 
-For local development, configure the backend to serve `public/` and open the backend's URL in your browser. The pages and the catalogue API use the same origin. See the [backend setup](../ripp-web-backend/README.md#local-setup).
+**Seed a rip** opens the installed client with `ripp://seed`. File selection, publication and peer connections happen in the client. Set `RIPP_WEB_WINDOWS_PACKAGE` on the backend to offer the installer when visitors click the link.
+
+See [local setup](../docs/RIPP-demo-setup.md).

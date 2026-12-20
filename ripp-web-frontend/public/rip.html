@@ -10,10 +10,11 @@
 <body>
     <main id="rip-details">
         <nav aria-label="Catalogue"><a id="back" href="./">Back to catalogue</a></nav>
-        <h1 id="file-name">Rip details</h1>
+        <h1 id="rip-name">Rip details</h1>
         <p id="detail-status" class="status" role="status">Loading file details…</p>
         <div id="rip-content" hidden>
             <dl class="metadata">
+                <div id="file-name-row" hidden><dt>Filename</dt><dd id="file-name"></dd></div>
                 <div><dt>File size</dt><dd id="file-size"></dd></div>
                 <div><dt>Chunk size</dt><dd id="chunk-size"></dd></div>
                 <div><dt>Chunks</dt><dd id="chunk-count"></dd></div>
@@ -43,7 +44,6 @@
                     <button id="refresh" class="secondary" type="button">Refresh</button>
                 </div>
                 <p id="availability-status" class="status" role="status"></p>
-                <p id="checked" class="status" hidden>Checked <time id="checked-at"></time></p>
             </section>
         </div>
     </main>
