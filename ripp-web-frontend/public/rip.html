@@ -9,7 +9,10 @@
 </head>
 <body>
     <main id="rip-details">
-        <nav aria-label="Catalogue"><a id="back" href="./">Back to catalogue</a></nav>
+        <header class="title-bar">
+            <span>RIPP Catalogue</span>
+            <nav aria-label="Catalogue"><a id="back" href="./">Back to catalogue</a></nav>
+        </header>
         <h1 id="rip-name">Rip details</h1>
         <p id="detail-status" class="status" role="status">Loading file details…</p>
         <div id="rip-content" hidden>
@@ -21,29 +24,30 @@
                 <div><dt>Tracker</dt><dd id="tracker-id"></dd></div>
             </dl>
             <section aria-labelledby="download">
-                <h2 id="download">Download with RIPP</h2>
-                <a id="open-in-ripp" class="primary-action" hidden>Open in RIPP</a>
+                <div class="section-heading">
+                    <h2 id="download">Download with RIPP</h2>
+                    <a id="open-in-ripp" class="button default" hidden>Open in RIPP</a>
+                </div>
                 <div id="handoff-help" hidden>
-                    <p>Install the RIPP client to register the <code>ripp:</code> handler, then select <strong>Open in RIPP</strong> again.</p>
                     <p id="windows-setup" hidden>
                         <a id="windows-package">Download RIPP for Windows x64</a>.
                         Extract the ZIP and follow <strong>Windows-Setup.txt</strong>.
                     </p>
                 </div>
-                <p>For the command-line client, connect to the tracker listed above, choose <strong>Download</strong>, and paste this rip ID.</p>
-                <label for="rip-id">Rip ID</label>
+                <p>You can also paste the rip URL into <strong>Add download</strong> in the desktop app.</p>
+                <label for="rip-id">Rip URL</label>
                 <div class="action-row">
-                    <input id="rip-id" readonly spellcheck="false">
-                    <button id="copy" type="button">Copy rip ID</button>
+                    <textarea id="rip-id" rows="2" readonly spellcheck="false"></textarea>
+                    <button id="copy" type="button">Copy rip URL</button>
                 </div>
                 <p id="copy-status" class="status" role="status"></p>
             </section>
             <section aria-labelledby="availability">
-                <div class="section-heading">
+                <div class="section-heading availability">
                     <h2 id="availability">Seeder availability</h2>
+                    <p id="availability-status" class="status" role="status"></p>
                     <button id="refresh" class="secondary" type="button">Refresh</button>
                 </div>
-                <p id="availability-status" class="status" role="status"></p>
             </section>
         </div>
     </main>

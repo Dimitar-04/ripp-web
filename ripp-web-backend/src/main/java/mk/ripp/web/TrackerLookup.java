@@ -113,7 +113,8 @@ final class TrackerLookup implements AutoCloseable {
                         Tracker tracker = queue.poll();
                         if (tracker == null || System.nanoTime() >= deadline) break;
                         try {
-                            URI url = PublicDns.tracker(tracker.url, demoHost).resolve(path);
+                            URI base = tracker.pinned ? tracker.url : PublicDns.tracker(tracker.url, demoHost);
+                            URI url = base.resolve(path);
                             List<Summary> rows = parse(get(url, 65536, deadline));
                             results.add(new Reply(tracker, rows));
                         } catch (InterruptedException e) {

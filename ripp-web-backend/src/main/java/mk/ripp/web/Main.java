@@ -16,6 +16,8 @@ public final class Main {
         Settings settings = Settings.fromEnvironment(env);
         String bindHost = env.get("RIPP_WEB_BIND_HOST");
         var registry = new TrackerRegistry(settings.databasePath());
+        String fixedUrl = env.get("RIPP_WEB_TRACKER_URL");
+        if (fixedUrl != null && !fixedUrl.isBlank()) registry.pin(fixedUrl.strip());
         var lookup = new TrackerLookup(settings.demoHost());
         var tracker = new TrackerController(registry, lookup, settings.demoHost());
         var windowsPackage = settings.windowsPackage();

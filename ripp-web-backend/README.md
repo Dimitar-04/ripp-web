@@ -10,6 +10,7 @@ Build with JDK 25 and Maven using `mvn package`. Keep the generated dependency f
 | RIPP_WEB_BIND_HOST, RIPP_WEB_PORT | Listener address and port, default port 7080 |
 | RIPP_WEB_FRONTEND_DIR | Optional directory containing the public frontend |
 | RIPP_WEB_WINDOWS_PACKAGE | Optional path to the Windows ZIP |
+| RIPP_WEB_TRACKER_URL | Optional preferred tracker for searches and seeding. No registration refresh required. Use HTTPS or an explicit public HTTP IP such as `http://34.118.24.236:7070/`. HTTP sends queries and results in cleartext. |
 | RIPP_WEB_DEMO_HOST | Local demo only. Allows HTTP trackers on this exact loopback or private IP. Leave unset on public servers. |
 
 ## Registration

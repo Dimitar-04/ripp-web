@@ -9,26 +9,27 @@
 </head>
 <body>
     <main id="catalogue">
-        <header class="section-heading">
-            <h1>RIPP Catalogue</h1>
-            <a id="seed" class="primary-action" href="ripp://seed">+ Seed a rip</a>
-        </header>
+        <header class="title-bar"><h1>RIPP Catalogue</h1></header>
+        <form method="get" role="search" class="search">
+            <img src="search.svg" width="56" height="56" alt="">
+            <div class="field">
+                <label for="search">Rip name, filename or rip ID</label>
+                <input id="search" name="q" type="search" autocomplete="off" required maxlength="256" autofocus>
+            </div>
+            <div class="action-row">
+                <button class="default" type="submit">Search</button>
+                <a id="clear-search" class="button" href="./" hidden>Clear</a>
+                <a id="seed" class="button" href="ripp://seed">Seed a rip</a>
+            </div>
+        </form>
         <p id="seed-help" class="status" role="status" hidden>
-            Choose a file in RIPP, optionally name the rip, then select <strong>Start seeding</strong>.
+            Choose a file in RIPP, check the tracker URL and optionally name the rip.
             If nothing opens, install or update RIPP and try again.
             <span id="windows-setup" hidden>
                 <a id="windows-package">Download RIPP for Windows x64</a> and follow <strong>Windows-Setup.txt</strong>.
             </span>
         </p>
-        <form method="get" role="search" class="search">
-            <label for="search">Rip name, filename or rip ID</label>
-            <div class="action-row">
-                <input id="search" name="q" type="search" autocomplete="off" required maxlength="256">
-                <button type="submit">Search</button>
-                <a id="clear-search" href="./" hidden>Clear</a>
-            </div>
-        </form>
-        <p id="list-status" class="status" role="status">Search by rip name or filename, or paste a rip ID.</p>
+        <p id="list-status" class="status" role="status">Enter a search term to find a rip.</p>
         <table id="results" hidden>
             <thead><tr><th>Name</th><th>Size</th><th>Tracker</th><th aria-sort="descending">Seeders ↓</th></tr></thead>
             <tbody id="rips"></tbody>

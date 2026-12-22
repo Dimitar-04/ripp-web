@@ -1,5 +1,6 @@
 package mk.ripp.web;
 
+import mk.ripp.net.PublicDns;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +12,7 @@ final class TrackerRegistry implements AutoCloseable {
     static final class Tracker {
         final String id;
         final URI url;
+        boolean pinned;
         volatile Instant seen = Instant.EPOCH;
         volatile Instant retry = Instant.EPOCH;
 
@@ -21,12 +23,12 @@ final class TrackerRegistry implements AutoCloseable {
 
         boolean available() {
             Instant now = Instant.now();
-            return seen.isAfter(now.minusSeconds(180)) && !retry.isAfter(now);
+            return (pinned || seen.isAfter(now.minusSeconds(180))) && !retry.isAfter(now);
         }
     }
 
     private final Connection db;
-    private final Map<URI, Tracker> enabled = new LinkedHashMap<>();
+    private final LinkedHashMap<URI, Tracker> enabled = new LinkedHashMap<>();
 
     TrackerRegistry(Path file) throws Exception {
         Files.createDirectories(file.getParent());
@@ -43,6 +45,14 @@ final class TrackerRegistry implements AutoCloseable {
                 }
             }
         }
+    }
+
+    synchronized void pin(String address) throws SQLException {
+        URI url = PublicDns.configuredTracker(URI.create(address));
+        if (register(url) == null) return;
+        Tracker tracker = enabled.get(url);
+        tracker.pinned = true;
+        enabled.putFirst(url, tracker);
     }
 
     synchronized String register(URI url) throws SQLException {

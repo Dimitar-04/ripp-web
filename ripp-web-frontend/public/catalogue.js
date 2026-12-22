@@ -100,7 +100,7 @@ async function showDetails() {
         const copyStatus = document.getElementById("copy-status");
         try {
             await navigator.clipboard.writeText(id.value);
-            copyStatus.textContent = "Rip ID copied.";
+            copyStatus.textContent = "Rip URL copied.";
         } catch {
             id.focus();
             id.select();
@@ -115,9 +115,9 @@ async function showDetails() {
     document.getElementById("file-name").textContent = rip.fileName;
     document.getElementById("file-name-row").hidden = name === rip.fileName;
     document.getElementById("tracker-id").textContent = rip.trackerBaseUrl;
-    id.value = ripId;
+    id.value = new URL("rip/" + rip.ripId, rip.trackerBaseUrl).href;
     const open = document.getElementById("open-in-ripp");
-    open.href = "ripp://download?" + new URLSearchParams({ trackerId, ripId });
+    open.href = "ripp://download?" + new URLSearchParams({ url: id.value });
     open.hidden = false;
     document.getElementById("handoff-help").hidden = false;
     document.getElementById("rip-content").hidden = false;

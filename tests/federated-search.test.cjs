@@ -51,6 +51,8 @@ async function start(name, args, config, health, url) {
     }
     const cwd = path.join(work, name);
     await fs.mkdir(cwd, { recursive: true });
+    // Keep local tracker settings out of the isolated federation.
+    await fs.writeFile(path.join(cwd, 'ripp-demo.env'), 'RIPP_WEB_TRACKER_URL=\n');
     const child = spawn(java, ['--enable-native-access=ALL-UNNAMED', ...args], {
         cwd, windowsHide: true, env: { ...env, ...config(url, new URL(url).port) }
     });
@@ -278,15 +280,19 @@ test('browser renders rip names and filenames as text and hands the selected tra
     assert.equal(await page.textContent('#file-name'), name);
     assert.ok(await page.isVisible('#file-name'));
     assert.equal(await page.textContent('#tracker-id'), bob);
-    assert.equal(await page.inputValue('#rip-id'), selected);
+    const ripUrl = bob + 'rip/' + selected;
+    assert.equal(await page.inputValue('#rip-id'), ripUrl);
     const uri = await page.getAttribute('#open-in-ripp', 'href');
-    assert.equal(uri, 'ripp://download?trackerId=' + id + '&ripId=' + selected);
+    assert.equal(uri, 'ripp://download?' + new URLSearchParams({url: ripUrl}));
     assert.equal(requests.length, 2);
+    const cp = classpath('ripp-client');
+    await promisify(execFile)(path.join(path.dirname(java), 'javac'), [
+        '-cp', cp, '-d', work, path.join(__dirname, 'DownloadHandoffSmoke.java')
+    ]);
     const { stdout } = await promisify(execFile)(java, [
-        '-Dripp.catalogueBaseUrl=' + web, '-cp', classpath('ripp-client'),
-        'mk.ripp.Main', '--inspect-download', uri
+        '-cp', work + path.delimiter + cp, 'mk.ripp.desktop.DownloadHandoffSmoke', uri, ripUrl
     ], { env, cwd: work, windowsHide: true, timeout: 15000 });
-    assert.equal(stdout.trim(), [id, selected, bob, name, '(3 bytes)'].join(' '));
+    assert.equal(stdout.trim(), '3');
     assert.equal((await fetch(detail({ trackerId: id, ripId: randomUUID() }))).status, 404);
     await page.goto(web + '?q=unmatchedterm');
     await page.getByText(/No matches on responding trackers/).waitFor();

@@ -17,6 +17,22 @@ class TrackerRegistryTest {
     @TempDir Path folder;
     private final URI address = URI.create("https://tracker.example/");
 
+    @Test void configuredTrackerUsesCooldownWithoutRefresh() throws Exception {
+        String url = "http://34.118.24.236:7070";
+        assertThrows(IllegalArgumentException.class, () -> PublicDns.tracker(URI.create(url), null));
+        assertThrows(IllegalArgumentException.class, () -> PublicDns.configuredTracker(URI.create("http://127.0.0.1")));
+        try (var registry = new TrackerRegistry(folder.resolve("registry.db"))) {
+            registry.register(address);
+            registry.pin(url);
+            var tracker = registry.all().getFirst();
+            assertEquals(URI.create(url + "/"), tracker.url);
+            tracker.seen = Instant.EPOCH;
+            assertTrue(tracker.available());
+            tracker.retry = Instant.now().plusSeconds(30);
+            assertFalse(tracker.available());
+        }
+    }
+
     @Test void restartPreservesIdentityButWaitsForRefresh() throws Exception {
         Path file = folder.resolve("registry.db");
         String id;

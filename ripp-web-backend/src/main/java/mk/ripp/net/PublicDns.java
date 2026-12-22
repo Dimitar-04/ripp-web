@@ -45,6 +45,14 @@ public final class PublicDns extends InetAddressResolverProvider {
     }
 
     public static URI tracker(URI url, String demoHost) {
+        return tracker(url, demoHost, false);
+    }
+
+    public static URI configuredTracker(URI url) {
+        return tracker(url, null, true);
+    }
+
+    private static URI tracker(URI url, String demoHost, boolean configured) {
         String host = url.getHost();
         int port = url.getPort();
         if (host == null || port == 0 || port > 65535 || url.getRawUserInfo() != null
@@ -54,7 +62,10 @@ public final class PublicDns extends InetAddressResolverProvider {
         }
         host = host.toLowerCase(Locale.ROOT);
         boolean demo = demoHost != null && demoHost.equals(host) && "http".equalsIgnoreCase(url.getScheme());
-        if (demo) {
+        boolean fixedHttp = configured && "http".equalsIgnoreCase(url.getScheme());
+        if (fixedHttp) {
+            if (!routable(InetAddress.ofLiteral(host))) throw new IllegalArgumentException("Non-public address");
+        } else if (demo) {
             InetAddress ip = InetAddress.ofLiteral(host);
             if (!ip.isLoopbackAddress() && !ip.isSiteLocalAddress()) throw new IllegalArgumentException("Invalid demo host");
         } else {
@@ -71,7 +82,8 @@ public final class PublicDns extends InetAddressResolverProvider {
             }
         }
         String path = url.getRawPath();
-        String authority = host + (port < 0 || port == (demo ? 80 : 443) ? "" : ":" + port);
-        return URI.create((demo ? "http://" : "https://") + authority + path + (path.endsWith("/") ? "" : "/"));
+        boolean http = demo || fixedHttp;
+        String authority = host + (port < 0 || port == (http ? 80 : 443) ? "" : ":" + port);
+        return URI.create((http ? "http://" : "https://") + authority + path + (path.endsWith("/") ? "" : "/"));
     }
 }

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <defs>
+    <linearGradient id="folder" x2="0" y2="1">
+      <stop stop-color="#f7fbff"/><stop offset=".45" stop-color="#c3d6ed"/><stop offset="1" stop-color="#8babc9"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".32" cy=".28" r=".75">
+      <stop stop-color="white"/><stop offset="1" stop-color="#a5c6e7"/>
+    </radialGradient>
+  </defs>
+  <g stroke="#476581" stroke-width="1.6" stroke-linejoin="round">
+    <path fill="#91adc8" d="M3 43V9h16l5 5h20v29z"/>
+    <path fill="white" d="M7 19v-3h12l4 3h16v16H7z"/>
+    <path fill="url(#folder)" d="M3 43l4-22h41l-4 22z"/>
+    <path stroke="white" d="M8 23h38"/>
+    <path fill="#5b7695" d="M37 39l4-4 13 13-4 4z"/>
+    <circle fill="url(#folder)" cx="32" cy="30" r="13"/>
+    <circle fill="url(#glass)" cx="32" cy="30" r="10"/>
+    <path fill="none" stroke="white" stroke-width="2" d="M25 30a7 7 0 0 1 7-7m9 15 10 10"/>
+  </g>
+</svg>
