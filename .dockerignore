@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!ripp-web-backend/
+!ripp-web-backend/pom.xml
+!ripp-web-backend/src/
+!ripp-web-backend/src/**
+!ripp-web-frontend/
+!ripp-web-frontend/public/
+!ripp-web-frontend/public/**

@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${RIPP_WEB_PUBLISH_HOST:-0.0.0.0}:${RIPP_WEB_PUBLISH_PORT:-7080}:7080"
+    environment:
+      RIPP_WEB_TRACKER_URL: "${RIPP_WEB_TRACKER_URL:-}"
+    volumes:
+      - registry:/app/data
+
+volumes:
+  registry:
