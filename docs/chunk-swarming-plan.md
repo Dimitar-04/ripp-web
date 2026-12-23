@@ -2,7 +2,7 @@
 
 **Goal** — Reduce the bytes the original seeder uploads when several people download the same rip at the same time. A downloader should be able to give another downloader a verified chunk while both files are still incomplete.
 
-**Status** — Proposal only. Work on `feature/chunk-swarming` in each repository. Keep the existing file format, metadata, chunk hashes, desktop queue and catalogue ranking.
+**Status** — Implemented locally. See [test scenarios and benchmark results](../tests/README.md#chunk-swarming). Work on `feature/chunk-swarming` in each repository. Keep the existing file format, metadata, chunk hashes, desktop queue and catalogue ranking.
 
 | Repository | Local starting commit | Scope |
 | --- | --- | --- |

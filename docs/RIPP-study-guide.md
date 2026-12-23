@@ -23,6 +23,9 @@ flowchart LR
     B["Bob downloader"] <-->|"HTTP metadata and WebSocket signaling"| T["Tracker"]
     A["Alice seeder"] <-->|"HTTP metadata and WebSocket signaling"| T
     B <-->|"WebRTC data channel carrying chunks"| A
+    C["Clara downloader"] <-->|"Metadata and signaling"| T
+    C <-->|"Verified chunks"| B
+    C <-->|"Verified chunks"| A
 ```
 
 ### The identifiers have different jobs
@@ -41,11 +44,11 @@ Knowing Alice's seeder ID does not give Bob a direct network connection to Alice
 
 **Code to follow:** [client Main](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/Main.java), [RipCreator](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/rip/RipCreator.java), [FileSplitter](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/file/FileSplitter.java).
 
-Publishing starts with the original file on Alice's disk. `FileSplitter` reads it in chunks of **512 KiB**, calculates a SHA256 hash for each chunk, and builds metadata containing the file name, file size, chunk size, and ordered chunk hashes. Splitting here means reading logical ranges of the original file; it does not produce a directory of separate chunk files.
+Publishing starts with the original file on Alice's disk. `FileSplitter` reads it in chunks of **262,111 bytes** by default, calculates a SHA256 hash for each chunk, and builds metadata containing the file name, file size, chunk size, and ordered chunk hashes. Splitting here means reading logical ranges of the original file; it does not produce a directory of separate chunk files.
 
 `RipCreator.create(file)` sends the metadata to `POST /rips/create`. `RipStore.publish()` inserts a new row with a fresh UUID on every successful publication. The tracker returns HTTP `201` with the new rip metadata. Even identical files published on the same tracker receive independent IDs and seeder counts.
 
-Alice saves the returned ID alongside her original local file path and metadata with `SeedingRipStore.save(...)`. Reseeding the same ID updates that local record. To join an existing rip, a peer announces that ID after downloading it. Publishing the file again creates a separate listing. The tracker receives the filename and file metadata. The full path stays in the seeder's local database.
+Alice saves the returned ID alongside her original local file path and metadata with `SeedingRipStore.save(...)`. Reseeding the same ID updates that local record. To join an existing rip, a peer can announce a partial copy once it verifies the first chunk. Publishing the file again creates a separate listing. The tracker receives the filename and file metadata. The full path stays in the seeder's local database.
 
 If the program says:
 
@@ -57,44 +60,11 @@ the tracker returned an ID successfully and Alice's local database write failed.
 
 ### Preparing to receive requests
 
-The next part of Alice's setup is:
-
-```java
-TrackerSocket socket = new TrackerSocket(TRACKER);
-Seeder seeder = new Seeder(new RipDataSource(seeding, new FileSplitter()));
-
-new PeerAcceptor(socket, rtc, peer -> {
-    System.out.println("Peer " + peer.peerId() + " connected for " + peer.ripId());
-    seeder.serve(peer);
-});
-
-socket.connect();
-socket.announce(seeding.ids());
-```
-
-Read this as a sequence of preparations:
-
-1. Construct the object that will communicate with the tracker.
-
-2. Construct the service that can read requested chunks from local files.
-
-3. Register what to do when an incoming peer connection becomes available.
-
-4. Open the tracker WebSocket.
-
-5. Tell the tracker which rip IDs Alice currently advertises.
-
-The `PeerAcceptor` constructor registers the incoming offer handler. It does not open a WebRTC connection or execute `seeder.serve(peer)` immediately. The lambda is saved for later.
-
-This is why registering the handler **before announcing** is sensible: once Alice is discoverable, Bob may immediately try to connect.
+The desktop opens one `TrackerSession` per tracker. Its `PeerAcceptor` handles incoming offers before the client advertises any files. The callback routes an incoming connection to the active partial file or to a verified complete source for the requested rip.
 
 ### What announce means
 
-`socket.announce(seeding.ids())` means: “For this tracker connection, these are the rips I say I can serve.”
-
-It sends an `announce` JSON message over the already open **WebSocket endpoint `/ws`**. There is no separate HTTP announce endpoint. The tracker associates the announced rip IDs with the peer ID assigned to that socket. A new announce replaces that peer's previous set and renews its registration lifetime.
-
-Announce does not upload the file or establish a peer connection. It changes discoverability.
+On an upgraded tracker, `socket.swarm(complete, partial)` sends one replacement snapshot over the tracker WebSocket. The acknowledgement returns the session's peer ID and the accepted and missing rip IDs. The downloader uses the ID to skip itself during discovery. The older `announce` format advertises complete files only. Both operations change discovery. Peers still need a WebRTC connection to exchange data.
 
 ## 3 What survives in each database
 
@@ -112,9 +82,7 @@ Announce does not upload the file or establish a peer connection. It changes dis
 
 The hashes are packed into database blobs. Download completion is stored as a serialized `BitSet`: bit 7 means chunk 7 has been marked completed. Neither client database stores the whole file as a database blob. SDP is connection setup information and is not saved in these databases.
 
-The current menu uses `data/seeder.db` for seed mode, `data/downloads.db` for active downloads, and `data/downloader-seeding.db` for files registered by the downloader after completion. These paths are relative to the process working directory.
-
-The desktop download flow keeps its `downloads.db` and `seeding.db` in a separate local folder for each tracker ID. This keeps progress distinct when two trackers use the same rip UUID. Its download record points to a `.part` file in Bob's selected folder.
+The desktop stores completed paths in a shared `seeding.db` keyed by tracker and rip ID. Each tracker's `downloads.db` points to the working `.part` file in the chosen folder. Identical rip UUIDs on different trackers retain separate progress.
 
 ### Restarting the tracker
 
@@ -126,7 +94,7 @@ Seeder registrations have a **one hour TTL**. Expiry is checked when the seeder 
 
 WebSocket ping and pong are transport control messages that help maintain or check the WebSocket connection. They are separate from the application's `announce` message. In this code, ping/pong does **not** renew the seeder registration.
 
-The current client has no periodic reannounce scheduler. An open WebSocket alone therefore does not guarantee continued discovery after the registration expires. Disconnecting also removes that session's registration. Expiry does not itself tear down an already established peer data channel.
+The desktop normally renews registrations every 30 minutes. Disconnecting removes both roles. Registration expiry alone leaves existing data channels intact.
 
 ## 4 Read asynchronous code in two timelines
 
@@ -148,7 +116,7 @@ offers.accept(json.treeToValue(message, IncomingOffer.class));
 
 `treeToValue` turns the JSON tree into an `IncomingOffer` Java object. `offers.accept(...)` invokes the previously stored `Consumer` callback with that object. The word `accept` here belongs to Java's callback interface; it does not by itself accept a network connection.
 
-Likewise, `uploads.accept(peer)` invokes the lambda that Alice supplied in `Main`, and that lambda calls `seeder.serve(peer)`.
+Likewise, `uploads.accept(peer)` invokes the lambda that Alice supplied in `TrackerSession`, and that lambda calls `seeder.serve(peer)`.
 
 ### A future is an object representing a later result
 
@@ -160,19 +128,7 @@ return result;
 
 Returning this object does not complete it. The caller and the callbacks can keep references to the **same future** after the method has returned.
 
-The caller does:
-
-```java
-PeerChannel peer = peers.connect(seederId, ripId).join();
-```
-
-`connect(...)` returns a future. `join()` waits on that future if it is still incomplete. A callback running through the WebRTC library can later call:
-
-```java
-result.complete(new PeerChannel(seederId, ripId, channel, connection.pc()));
-```
-
-That makes the result available and allows `join()` to return. If the future already completed before `join()` was called, there is no waiting.
+The coordinator can start another connection while the first one opens. `DownloadLink.check()` checks whether the connection future is done before calling `join()`. The connector completes that future when its data channel opens.
 
 ### What the timeout line does
 
@@ -203,47 +159,19 @@ The cleanup callback and the caller resuming are both consequences of completion
 
 ## 5 Bob starts a download
 
-**Code to follow:** [DownloadSession](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/DownloadSession.java), [Downloader](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/Downloader.java), especially `download`, `transfer`, `fresh`, and `pull`.
+Read `DesktopDownload.transfer`, `TrackerSession`, `Downloader`, `DownloadLink` and `ChunkScheduler` on the feature branch.
 
-Bob chooses one result identified by tracker ID and rip ID. The catalogue sends one query per available tracker in parallel. Each tracker returns its best 25 matching summaries with current seeder counts. The web service orders the combined rows by seeder count and shows up to 25. Identical names remain separate. The selected tracker supplies the full metadata and hashes directly to Bob.
+Bob resolves the tracker and rip from the catalogue link. Before requesting data, the desktop app saves the expected hashes and rechecks any ranges marked complete in the partial file. Corrupted or absent ranges go back into the missing set.
 
-A tracker registers on startup and repeats the same request every 60 seconds. The web server verifies a short-lived value at the advertised endpoint. After 180 seconds without a refresh, the tracker drops out of searches until it registers again. A failed lookup also causes a 30-second cooldown. After a web restart, existing IDs return to search on the next refresh. These timers are independent of the one-hour peer announcement lifetime.
+### How a download becomes a source
 
-### What runs before the shared transfer loop
+1. Bob looks up `GET /rips/{id}/peers`. The tracker reports which peers have complete files and which are still downloading. An older tracker supplies only `/seeders`.
+2. Bob opens up to four source connections and requests availability on upgraded channels. If only Alice has the file, every chunk is equally rare, so Bob picks one at random.
+3. The coordinator reserves that chunk, checks the returned length and SHA-256, writes its range and records completion. Bob can now announce a partial copy and serve that range to Clara.
+4. Clara asks Bob directly which chunks he can send. Clara can take one of Bob's verified chunks while asking Alice for a chunk none of the other connected peers have. Alice's upload goes further because Bob contributes bandwidth.
+5. Each client refreshes discovery during the download. A partial peer stays out of the catalogue's seeder count. Two partial peers can finish without Alice if together they have every remaining range.
 
-- **Menu.** `Main` creates the stores and a `DownloadSession`, then `session.connect()` opens the tracker WebSocket and returns the `Downloader`. `Downloader.download(ripId, directory)` fetches metadata, calls `downloads.start(...)` to create or reuse a download record, then calls `transfer(...)`.
-- **Desktop.** After fetching metadata and confirming the folder, `DesktopDownload.prepare(...)` creates or verifies the partial file and its download record. It opens a `DownloadSession` and passes that prepared record directly to `Downloader.transfer(...)`.
-
-### What the shared transfer loop does
-
-1. Read the saved completion count and return early if all chunks are already complete.
-2. Ask the tracker for active seeder IDs with `GET /rips/{id}/seeders`. An empty list means this rip currently has no advertised seeders.
-3. Choose a seeder from that list and call `peers.connect(seederId, ripId).join()`.
-4. Once connected, call `pull(...)` to request missing chunks, verify and write them, and report completed progress.
-
-**Bob persists the expected chunk hashes before requesting any chunks from Alice.** Those are the hashes the writer uses to check each response.
-
-### What fresh actually does
-
-```java
-private DownloadingRipStore.Download fresh(UUID ripId) {
-    return downloads.find(ripId)
-        .orElseThrow(() -> new IllegalStateException("No download " + ripId));
-}
-```
-
-`fresh` simply reads the latest persisted download record. It does not contact a seeder, discover peers, download data, or refresh tracker metadata.
-
-A previously returned `Download` object is a snapshot. Updating the database does not automatically update that old object's bitmap. Calling `fresh` again gives the code an updated snapshot.
-
-```java
-var download = fresh(ripId);
-for (int sequence : download.missing()) {
-    // Request and process this chunk.
-}
-```
-
-The missing list is obtained once on entry to that loop, not reloaded before every iteration. In the current sequential downloader, it supplies the chunk indices still needed when that pull begins.
+See the [local experiment and recovery scenarios](../tests/README.md#chunk-swarming) for the measured effect.
 
 ## 6 The objects involved in a peer connection
 
@@ -470,7 +398,7 @@ uploads.accept(new PeerChannel(
 ));
 ```
 
-That invokes the lambda in `Main`, which calls `seeder.serve(peer)`. The seeder installs the observer that will respond to chunk requests.
+That invokes the lambda in `TrackerSession`, which calls `seeder.serve(peer)`. The seeder installs the observer that will respond to chunk requests.
 
 Alice's code reacts to **data channel arrival** here; it does not contain Bob's explicit “wait until state is OPEN” test in this branch.
 
@@ -518,8 +446,8 @@ sequenceDiagram
     participant A as Alice client
     Note over A: Offer handler registered and rip announced
     Note over B,T: Bob has fetched rip metadata and opened his tracker WebSocket
-    B->>T: HTTP GET seeders for this rip
-    T-->>B: Live seeder IDs including Alice
+    B->>T: HTTP GET peers for this rip
+    T-->>B: Sources including Alice
     B->>B: Create peer connection and data channel
     B->>B: Set local offer and gather candidates
     B->>T: WebSocket offer to Alice with Bob SDP
@@ -555,37 +483,11 @@ The 30 second deadline applies to a connection attempt after the timeout is atta
 
 ## 10 Requesting and sending a chunk
 
-**Code to follow:** [Downloader.request](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/Downloader.java), [Seeder](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/seeder/Seeder.java), [RipDataSource](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/seeder/RipDataSource.java), [RipDataCodec](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/RipDataCodec.java).
+On a `ripp/2` channel the requester installs one `DownloadLink` observer and sends `HELLO`. A complete source replies with `ALL`. A partial source sends a segmented `BITFIELD` followed by `HAVE` notifications for newly verified chunks. Each segment carries its byte offset. The receiver checks offsets, length and the last bitmap byte against the expected chunk count.
 
-### Bob asks for one sequence number
+The requester assigns a unique ID to each reservation and keeps a frame assembler for each pending response. One channel can have two outstanding requests. A legacy channel uses one. A coordinator processes the bounded queues, verifies responses and serializes writes. A native WebRTC callback only copies incoming response data and signals the coordinator.
 
-For each missing chunk, `pull` creates a `RipDataRequest(ripId, sequence)` and calls `request`.
-
-That method creates a reply future and a frame assembler, then registers a data channel observer. It sends the encoded request and waits using:
-
-```java
-return reply.orTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
-```
-
-Here the caller waits up to 30 seconds because of `join()` and the request timeout. Meanwhile, the library can deliver incoming messages to the observer. Once the assembler has a complete response, the observer completes `reply`. The request unregisters its observer in a `finally` block, so the next request or channel closure starts without that observer.
-
-The earlier connector observer watched for the channel opening. The request observer now handles incoming response data and closure while waiting for that response. They serve different phases of the same channel's lifetime.
-
-### Alice handles the request
-
-`Seeder.serve(peer)` registers the message observer on Alice's channel. When WebRTC invokes its `onMessage`:
-
-1. Decode the binary request.
-
-2. Find the requested rip in Alice's seeding database.
-
-3. Use its saved file path and chunk size to read the requested range from disk.
-
-4. Produce an `OK`, `NOT_FOUND`, or `ERROR` response.
-
-5. Encode that response into frames.
-
-6. Call the library's `channel.send(...)` for each frame.
+On the sender, `Seeder` enqueues requests on a bounded per-channel queue. A worker reads and hashes the requested range, then sends the frames. A fair semaphore limits concurrent reads. The worker waits if the WebRTC send buffer exceeds 512 KiB. It closes a stalled upload after 30 seconds.
 
 The file offset is `(long) sequence * chunkSize`. Alice can therefore read a requested chunk directly from the original file. She does not need to read every earlier chunk again to reach it.
 
@@ -599,11 +501,9 @@ The application has a custom binary protocol:
 | --- | --- |
 | Request | Rip UUID 16 bytes, chunk sequence 4 bytes |
 | Response frame header | Rip UUID 16 bytes, sequence 4, status 1, frame index 4, frame count 4, payload length 4 |
-| Response frame payload | At most 16 KiB of chunk data |
+| Response frame payload | Negotiated message limit minus header and any envelope |
 
-A request is 20 bytes. A response frame header is 33 bytes. The codec uses Java `ByteBuffer` integer operations with the default big endian order. Status values are `0 = OK`, `1 = NOT_FOUND`, and `2 = ERROR`.
-
-A full 512 KiB chunk is split into 32 payload frames of 16 KiB each. This keeps individual data channel messages smaller. **16 KiB is this application's framing choice, not a universal WebRTC maximum.**
+The original binary request is 20 bytes and the response frame header is 33 bytes. Version 2 adds a one-byte message type and an eight-byte request ID to requests and data frames. The negotiated limit is capped at 256 KiB with a 64 KiB fallback if the remote SDP omits the limit. Status values are `0 = OK`, `1 = NOT_FOUND` and `2 = ERROR`.
 
 Do not confuse the two levels:
 
@@ -632,7 +532,7 @@ sequenceDiagram
         A-->>B: Binary header and payload
         B->>B: Add frame to assembler
     end
-    B->>B: Complete response future
+    B->>B: Match assembled response to reservation
     B->>B: Check identity, length, and hash
     B->>W: Write bytes at the correct offset
     B->>W: Mark sequence completed
@@ -642,7 +542,7 @@ sequenceDiagram
 
 **Code to follow:** [RipDataWriter](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/RipDataWriter.java), [DownloadingRipStore](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/store/DownloadingRipStore.java).
 
-Receiving every frame does not yet mean the chunk is valid. The downloader checks that the response succeeded and matches the expected rip and sequence. The writer looks up the saved metadata, checks the sequence, checks the expected length, and compares the chunk's SHA256 hash with the corresponding saved hash.
+Receiving every frame does not yet mean the chunk is valid. The downloader checks that the response succeeded and matches the expected rip and sequence. The writer uses the download's saved metadata, checks the sequence, checks the expected length, and compares the chunk's SHA256 hash with the corresponding saved hash.
 
 The last chunk may be smaller. For a file of 1,200,000 bytes and chunk size 524,288 bytes:
 
@@ -662,83 +562,34 @@ file.write(data);
 Only after the write succeeds does it call:
 
 ```java
-downloads.markCompleted(response.ripId(), sequence);
+downloads.saveCompleted(download.id(), completed, metadata.getTotalChunks());
 ```
 
 The saved bit means the application accepted and wrote that chunk. Hash comparison uses byte contents, rather than comparing two Java array references.
 
 ### Resuming after interruption
 
-Suppose chunks 0, 1, and 3 are complete. The downloading database retains those bits alongside the working file path and metadata. The bytes themselves are still in the file. `missing()` supplies the indices that still need to be requested, including chunk 2.
+Suppose chunks 0, 1, and 3 are complete. The downloading database retains those bits alongside the working file path and metadata. The bytes themselves are still in the file. The scheduler starts with all bits set and clears completed chunks. Chunk 2 remains eligible.
 
-In the **desktop flow**, Stop sets a shared flag. The worker checks it between operations, throws a cancellation exception when it observes the flag, and closes the session as it unwinds. A request already in progress can finish or time out before the worker stops. The popup can then start a new session with **Resume**. Opening the same rip again also lets Bob resume from the stored partial path.
+**Pause** sets a shared flag. The coordinator checks it between operations and before accepting a response. It closes the source connections and withdraws the partial copy. **Resume** returns the job to the queue.
 
 On desktop resume, `DesktopDownload.prepare(...)` checks that the partial file exists in the selected folder and that the stored file size, chunk size, and ordered hashes match the resolved metadata. `RipDataWriter.verifySaved(...)` reads and hashes the ranges marked complete, clears bits for missing or invalid chunks, and returns the corrected bitmap for the store to save. The next transfer fetches only the missing chunks. A missing partial or incompatible metadata starts a fresh partial. Bob can also confirm a fresh download in a different folder and keep the earlier partial.
 
-The **menu flow** calls `downloads.start(...)`, which reuses the stored path and bitmap for that rip ID. It trusts the saved bits. In both flows, writing a chunk and committing its completion bit are separate operations, so a chunk written just before an interruption may still be requested again if its bit was never saved.
+Before moving the partial file, the client withdraws the partial registration and stops its upload workers. This releases file handles before the rename.
 
-### Large files and memory
-
-A 10 GiB file does not need to fit in RAM. Publishing hashes it incrementally. Seeding reads the requested range. Downloading assembles one chunk response, verifies it, and writes that range to disk.
+A 10 GiB file does not need to fit in RAM. Publishing hashes it incrementally. Seeding reads the requested range. Downloading assembles a bounded set of chunk responses and writes verified ranges to disk.
 
 `RandomAccessFile` enables seeking directly to a chunk's offset. It is useful for both serving and assembling large files, but memory use is controlled by the surrounding chunk based design. Calling `RandomAccessFile` alone would not prevent some other code from allocating a whole file sized array.
 
-Memory includes chunk buffers, frame copies, WebRTC buffering, and metadata; it is not literally one 16 KiB frame. The full list of hashes is held in metadata. At 512 KiB per chunk, a 10 GiB file has 20,480 chunks and 640 KiB of raw SHA256 hashes, before object and encoding overhead.
+Memory includes chunk buffers, frame copies, WebRTC buffering and metadata. The full list of hashes is held in metadata. At 512 KiB per chunk, a 10 GiB file has 20,480 chunks and 640 KiB of raw SHA256 hashes, before object and encoding overhead.
 
-## 12 Completion failures and using multiple seeders
+## 12 Completion, failures and multiple sources
 
-**Code to follow:** [Downloader.download and finish](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/peer/downloader/Downloader.java), [client Main](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/Main.java).
+The scheduler intersects each source's advertised chunks with the missing, unreserved set. It counts how many other connected sources have each candidate and chooses randomly from the rarest group. It gives partial peers the first opportunity to claim work. A request retains its reservation through hash verification and disk write.
 
-### A connection lasts for a pull
+At most eight requests can be pending, subject to an 8 MiB payload budget. A timeout, a disconnect, an unavailable range or a bad hash releases that peer's reservations. Discovery backs off to five seconds between lookups and a failed peer spends three seconds on cooldown. The desktop queue preserves verified ranges and retries after a 45-second stall.
 
-The relevant scope is:
-
-```java
-PeerChannel peer = peers.connect(seederId, ripId).join();
-try {
-    advanced = pull(peer, ripId, progress, cancelled);
-} finally {
-    peer.close();
-}
-```
-
-`pull` loops over the missing chunks, requesting them sequentially. The connection closes after that pull returns or throws. It is **not deliberately closed after every successful chunk**.
-
-A pull may stop early because a response is missing, invalid, or unsuccessful. Then the outer loop can try another seeder.
-
-### Fallback behavior
-
-The downloader fetches a seeder list once and selects from it using an index. Connection errors, response timeouts, channel closure, and invalid responses can cause an attempt to stop. Saved completed chunks remain available for the next attempt.
-
-This is basic sequential fallback. The current invocation does not continuously refresh discovery, wait indefinitely for new peers, or automatically reconnect to the tracker. The failure threshold can end the download attempt.
-
-The counter tracks unsuccessful attempts. A connection or transfer exception adds one failure. A pull that returns `false` also adds one, while a successful pull resets the counter. The downloader stops when the counter reaches the size of the seeder list. Cancellation exits the transfer separately.
-
-### When Bob can become a seeder
-
-Once all chunks are verified, the **desktop flow** moves the `.part` file to the final path, saves that path in its seeding database, and removes the in-progress record. The window starts `DesktopDownload.seed(...)` in the background. That method creates a `Seeder` and a `PeerAcceptor`, opens a new tracker WebSocket, and announces the seeding database's IDs. Bob serves the **same rip ID** he downloaded. Closing the window ends that seeding session, and the tracker removes Bob from its live list.
-
-The **menu download flow** uses `Downloader.finish(...)` to record the file if needed, remove the active download row, and announce the seeding database's IDs on the existing socket. That branch currently installs no `PeerAcceptor` or `Seeder`, so the tracker can list the peer even though this menu branch has no serving handler. [DesktopDownload](https://github.com/rankchef/ripp-client/blob/main/src/main/java/mk/ripp/handoff/DesktopDownload.java)
-
-### Could several seeders download chunks at once
-
-Yes, the representation can support it: every chunk has an index, expected hash, and destination offset, so chunks need not arrive in file order. The existing random access writer provides the basic placement mechanism.
-
-The current downloader still requests one chunk at a time from one connected seeder. Parallel downloading would require additional coordination, such as:
-
-- Assign different missing chunks to different connected peers.
-
-- Track missing, in flight, and completed chunks separately.
-
-- Reassign work when a peer fails.
-
-- Bound memory and the number of outstanding requests.
-
-- Coordinate progress updates and file writes.
-
-- Match responses to requests without replacing another pending request's observer.
-
-A straightforward extension would keep one outstanding request per peer while using several peers concurrently. Simply calling the existing request method concurrently on the same channel is insufficient because it installs an observer for each request.
+A pause withdraws the partial registration and stops uploads. At completion, the desktop client drains reads before moving the file on Windows, records the final path and refreshes its complete registrations. The rip ID stays the same. A periodic refresh covers both kinds of registrations on one tracker socket.
 
 ## 13 Callback and future reference
 
@@ -755,11 +606,11 @@ The library calls registered observer methods when their corresponding events oc
 | Same peer connection observer | Remote data channel arrives | Invokes `remoteChannels.accept(channel)` |
 | `SetSessionDescriptionObserver` in `Rtc.Connection.observer` | Setting a description succeeds or fails | Completes or fails the associated `set` future |
 | `RTCDataChannelObserver` in `PeerConnector.connect` | Channel state changes to `OPEN` | Completes Bob's connection result |
-| `RTCDataChannelObserver` in `Seeder.serve` | Request message arrives | Reads and sends the requested chunk |
-| `RTCDataChannelObserver` in `Downloader.request` | Response frame arrives | Assembles the response and completes `reply` when ready |
-| Same downloader channel observer | Channel becomes `CLOSED` while awaiting response | Fails `reply` |
+| `Seeder.Upload` | Request arrives | Queues it for an upload worker |
+| `DownloadLink` | Response frame arrives | Queues the frame and wakes the coordinator |
+| Same downloader channel observer | Channel becomes `CLOSED` while awaiting response | Marks the link failed so its reservations can be released |
 
-The buffered amount callbacks are empty in these application observers. They are not being used to implement send queue backpressure.
+The upload worker polls the channel's buffered amount before sending.
 
 The `PeerAcceptor.onOffer` and `PeerConnector.onAnswer` methods are application callbacks invoked by the tracker socket dispatch code. They are not directly invoked by WebRTC.
 
@@ -786,7 +637,7 @@ These are causal relationships, not a promise that one API call directly invokes
 | Returned `localSdp()` future | Local description is available after gathering completes or its wait times out | The other peer received the SDP |
 | Bob's `result` in `connect` | His channel observer sees `OPEN` | A file chunk has arrived |
 | Alice's `arrived` | Her peer connection observer reports a remote data channel | The whole file has been served |
-| Bob's `reply` in `request` | A complete response has been assembled | Its payload passed hash verification and was written |
+| Peer discovery lookup | The tracker returned peer records | An advertised source is reachable |
 
 Also distinguish `socket.sendText(...).join()` from `peers.connect(...).join()`. The first waits for the WebSocket send operation; it does not wait for the remote peer's answer. The second waits for the connector's result future.
 
@@ -804,7 +655,8 @@ For the internal data channel opening exchange, see [Data Channel Establishment 
 | `GET /rips` | Return recent rip summaries |
 | `GET /rips/{id}` | Return the full metadata for a rip |
 | `GET /rips/{id}/seeders` | Return currently registered seeder IDs for a known rip |
-| WebSocket `/ws` | Handle announce, offer, and answer messages |
+| `GET /rips/{id}/peers` | Return complete and partial sources with protocol versions |
+| WebSocket `/ws` | Handle announce, swarm, offer and answer messages |
 
 Metadata validation checks fields such as file name, nonnegative file size, positive chunk size, the required number of hashes, and the 32 byte length of each SHA256 hash.
 
@@ -820,17 +672,17 @@ The source links open the corresponding files on GitHub. Method names are useful
 | --- | --- |
 | Which branch does Alice or Bob run | Client `Main`, seed and download paths |
 | How does a file get a new rip ID | `RipCreator.create`, `FileSplitter`, `TrackerClient.create`, `RipStore.publish` |
-| Where does Bob open signaling and look up seeders | `DownloadSession.connect`, `Downloader.transfer`, `TrackerClient.seeders` |
+| Where does Bob open signaling and look up seeders | `TrackerSession.connector`, `Downloader.transfer`, `TrackerClient.peers` |
 | What does the tracker retain | Server `RipController`, `RipStore`, `SeedStore` |
 | Where do signaling messages go | Client and server `TrackerSocket` |
 | How does Bob establish a peer session | `PeerConnector.connect`, `onAnswer` |
 | How does Alice respond | `PeerAcceptor` constructor and `onOffer` |
 | How are SDP and ICE coordinated | `Rtc.create`, `config`, `Connection.localSdp`, `applyRemote` |
 | What represents a usable peer in application code | `PeerChannel` |
-| How are chunks requested and sent | `Downloader.pull/request`, `Seeder.serve`, `RipDataSource.read` |
+| How are chunks requested and sent | `ChunkScheduler.reserve`, `DownloadLink.request`, `Seeder.serve`, `RipDataSource.read` |
 | How are bytes represented on the channel | `RipDataCodec` and its `Assembler` |
 | How are integrity and disk placement handled | `RipDataWriter.write`, `FileChunkHash` |
-| How does resume and completion work | `DesktopDownload.prepare/transfer/seed`, `DownloadingRipStore`, `RipDataWriter.verifySaved`, `Downloader.fresh/finish` |
+| How does resume and completion work | `DesktopDownload.prepare/transfer`, `DownloadingRipStore`, `RipDataWriter.verifySaved`, `TrackerSession.refresh` |
 
 ## 15 Fast refresher
 

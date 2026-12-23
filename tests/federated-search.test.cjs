@@ -220,6 +220,32 @@ test('identical publications stay independent through announce and disconnect', 
     await eventually(async () => assert.deepEqual((await search(alice, 'ubuntu')).map(r => r.seederCount), [1, 0]));
 });
 
+test('partial peers remain discoverable without inflating catalogue seeder counts', async t => {
+    const name = 'swarm-' + randomUUID();
+    const id = await publish(alice, name);
+    const socket = new WebSocket(alice.replace('http:', 'ws:') + 'ws');
+    t.after(() => socket.close());
+    await once(socket, 'open', { signal: AbortSignal.timeout(4000) });
+    async function update(complete, partial) {
+        const reply = once(socket, 'message', {signal: AbortSignal.timeout(4000)});
+        socket.send(JSON.stringify({type:'swarm', complete, partial}));
+        return JSON.parse((await reply)[0].data);
+    }
+    const {peerId, accepted} = await update([], [id]);
+    assert.deepEqual(accepted, [id]);
+    const url = alice + 'rips/' + id;
+    assert.deepEqual(await json(url + '/peers'), [{id:peerId, complete:false, version:2}]);
+    assert.deepEqual(await json(url + '/seeders'), []);
+    assert.equal((await catalogue(name)).items[0].seederCount, 0);
+    assert.equal((await update([id], [id])).type, 'error');
+    assert.equal((await json(url + '/peers'))[0].complete, false);
+    assert.equal((await update([id], [])).peerId, peerId);
+    assert.deepEqual(await json(url + '/seeders'), [peerId]);
+    assert.equal((await catalogue(name)).items[0].seederCount, 1);
+    socket.close();
+    await eventually(async () => assert.deepEqual(await json(url + '/peers'), []));
+});
+
 test('Unicode normalization and all-term matching preserve original names', async () => {
     const name = 'Пример_Café-２４.pdf';
     await publish(bob, name);
