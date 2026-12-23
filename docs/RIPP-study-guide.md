@@ -1,5 +1,7 @@
 # RIPP Study Guide From Publishing to Downloading
 
+For a worked example of rarest-first selection, a WebRTC message diagram and direct links to the implementation, see [How RIPP shares chunks while a download is still running](RIPP-swarming-implementation.md).
+
 RIPP is a file sharing system with direct transfers between peers. The tracker stores rip metadata, tracks advertised availability, and forwards connection setup messages. The web catalogue searches registered trackers when someone submits a query. The clients read, verify, and write the actual file bytes.
 
 Throughout this guide, **Alice already has the file and seeds it; Bob wants to download it**. They run the same client application but choose different actions. Follow sections 1 through 12 for the complete execution flow. Use sections 13 through 15 when you need a quick reminder about observers, futures, or a particular source file.
